@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.13 live)</title>
+<title>Arkham — plug.dj remake (v0.14 live)</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
@@ -147,7 +147,17 @@
   /* ===== phones / narrow screens: stack the room over the chat ===== */
   @media (max-width: 860px) {
     #main { flex-direction:column; }
-    #room { flex:none; height:52%; }
+    #room { flex:none; height:40%; }
+    /* the side column was eating the chat: version bar and the welcome
+       paragraph are gone on phones, the finder row compacts to one line */
+    #sidetools { display:none; }
+    #pinned { display:none; }
+    #findrow { display:flex; align-items:center; gap:10px; padding:8px 10px; }
+    #openSearch { flex:none; padding:10px 12px; }
+    #nextsong { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12px; margin:0; }
+    #chat { min-height:150px; }
+    #footer { height:38px; }
+    #footer .next { display:none; }
     #side { width:100%; flex:1; min-height:0; border-left:none; border-top:1px solid #000; }
     /* header becomes two clean rows: room+buttons, then song line — nothing overlaps */
     #header { flex-wrap:wrap; height:auto; min-height:46px; row-gap:2px; padding:5px 8px; }
@@ -159,11 +169,16 @@
     #header .songinfo .sn { flex:1; }
     #header .right { gap:6px; }
     #header .right button { padding:5px 7px; font-size:11px; }
-    #screenwrap { width:64%; top:8px; }
-    #fan { width:112%; top:64px; }
-    #fanCore { top:196px; }
-    #floor { width:94%; bottom:84px; }
-    #decks { bottom:50px; }
+    #screenwrap { width:54%; top:4px; }
+    #decks { transform:translateX(-50%) scale(.9); }
+    #header .right button { padding:4px 6px; font-size:11px; }
+    #header .roominfo .rn { font-size:13px; }
+    .vbtn { padding:4px 9px 3px; font-size:12px; }
+    #controls { gap:6px; }
+    #fan { width:100%; top:50px; }
+    #fanCore { top:160px; }
+    #floor { width:94%; bottom:70px; transform:scale(.8); transform-origin:50% 100%; }
+    #decks { bottom:42px; }
     /* controls: full-width centered row, nothing clipped off the edge */
     #controls { left:0; right:0; transform:none; justify-content:center; gap:10px; bottom:6px; padding:0 8px; }
     #votes { flex:0 1 auto; }
@@ -218,7 +233,7 @@
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.13</span></div>
+      <div id="sidetools"><span>Arkham room — live build v0.14.1</span></div>
       <div id="pinned">Welcome to the ArkhamNetwork room. Set a song and you're in line automatically — when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
       <div id="findrow"><button id="openSearch">🎵 Find a song — set your next track</button><div id="nextsong">No song set yet.</div></div>
       <div id="chat"></div>
@@ -451,8 +466,42 @@ function connect(){
     else if (m.type === 'error') addChat({ user: '*room*', role: 'system', text: m.error, ts: Date.now() });
     else if (m.type === 'welcome') document.getElementById('connstat').textContent = 'connected as ' + m.you.name;
   };
-  ws.onclose = function(){ document.getElementById('connstat').textContent = 'disconnected — refresh to reconnect'; };
+  ws.onclose = function(){
+    document.getElementById('connstat').textContent = 'disconnected — reconnecting…';
+    scheduleReconnect();
+  };
 }
+/* leaving the page (app switch, lock screen) used to kill the room for good:
+   the socket died and the music stayed paused. Now the socket reconnects on
+   its own and coming back re-syncs to the LIVE position. */
+var reconnectTimer = null;
+function scheduleReconnect(){
+  if (reconnectTimer || !token) return;
+  reconnectTimer = setTimeout(function(){ reconnectTimer = null; if (!ws || ws.readyState > 1) connect(); }, 1500);
+}
+function resumePlayback(){
+  if (ws && ws.readyState > 1) { connect(); return; }
+  var c = roomState && roomState.current;
+  if (!c || !(c.audioKey || c.source === 'sc')) return;
+  if (!stageAudio.paused) return; /* it played through in the background — it's already live, touch nothing */
+  syncPlayback(c); /* genuinely stopped: re-seek to the live position + play attempt */
+}
+document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible') resumePlayback(); });
+window.addEventListener('pageshow', resumePlayback);
+window.addEventListener('focus', resumePlayback);
+/* watchdog: if a synced song should be playing and the element sits paused
+   while the page is in front of you, quietly try to start it again */
+var pausedTicks = 0;
+setInterval(function(){
+  var c = roomState && roomState.current;
+  var synced = c && (c.audioKey || c.source === 'sc') && !c.loading;
+  if (synced && document.visibilityState === 'visible' && stageAudio.dataset.key && stageAudio.paused) {
+    var pr = stageAudio.play(); if (pr) pr.catch(function(){});
+    pausedTicks++;
+  } else pausedTicks = 0;
+  showRejoin = !!(synced && stageAudio.paused && pausedTicks >= 2);
+  try { if (navigator.mediaSession) navigator.mediaSession.playbackState = synced ? (stageAudio.paused ? 'paused' : 'playing') : 'none'; } catch (e) {}
+}, 2500);
 function addChat(m){
   var chat = document.getElementById('chat');
   var d = document.createElement('div'); d.className = 'msg' + (m.role === 'system' ? ' sys' : '');
@@ -533,14 +582,21 @@ setInterval(refreshPill, 1200);
 /* the cued-YouTube state, made unmissable: if a video song is loaded but not
    actually playing, the stage says so in giant letters (tap lands anywhere —
    the gesture handler spends it forcing the video to start) */
+var showRejoin = false;
 function updatePlayOverlay(){
   var ov = document.getElementById('playOverlay'), show = false;
   var c = roomState && roomState.current;
+  var big = ov.querySelector('.po-big'), sub = ov.querySelector('.po-sub');
   if (c && c.source === 'yt' && !c.audioKey && !c.loading) {
     if (ytReady && ytPlayer && ytPlayer.getPlayerState) {
       var st = -2; try { st = ytPlayer.getPlayerState(); } catch (e) {}
       show = !(st === 1 || st === 3);
     } else show = true;
+    if (show) { big.textContent = '▶ TAP TO PLAY'; sub.textContent = "YouTube makes phones tap once — the site player doesn't"; }
+  } else if (showRejoin && c) {
+    show = true;
+    big.textContent = '▶ TAP TO REJOIN';
+    sub.textContent = 'the song kept playing — tap to jump in live';
   }
   ov.style.display = show ? 'flex' : 'none';
 }
@@ -566,7 +622,7 @@ function slaveVideo(cur){
     ytPlayer.loadVideoById({ videoId: cur.videoId, startSeconds: Math.max(0, cur.elapsed || 0) });
   } else if (ytPlayer.getCurrentTime && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) {
     var drift = (cur.elapsed || 0) - ytPlayer.getCurrentTime();
-    if (Math.abs(drift) > 4) ytPlayer.seekTo(cur.elapsed, true);
+    if (Math.abs(drift) > 8) ytPlayer.seekTo(cur.elapsed, true);
   }
 }
 function syncPlayback(cur){
@@ -618,13 +674,23 @@ function syncSiteAudio(cur){
   if (stageAudio.dataset.key !== key) {
     stageAudio.dataset.key = key;
     stageAudio.src = (SERVER || '') + '/audio/' + key;
+    try { /* proper media presence: lock-screen controls + the OS treats the
+             room as a playing app instead of a web page it can freeze dry */
+      if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({
+        title: cur.title, artist: 'DJ ' + (cur.dj || ''), album: 'ArkhamNetwork room',
+        artwork: visual ? [{ src: visual, sizes: '480x360' }] : [] });
+    } catch (e) {}
     stageAudio.addEventListener('loadedmetadata', function h(){
       stageAudio.removeEventListener('loadedmetadata', h);
       try { stageAudio.currentTime = Math.max(0, cur.elapsed || 0); } catch (e) {}
     });
   } else if (stageAudio.readyState >= 1) {
     var drift = (cur.elapsed || 0) - stageAudio.currentTime;
-    if (Math.abs(drift) > 4) { try { stageAudio.currentTime = Math.max(0, cur.elapsed || 0); } catch (e) {} }
+    /* a song that is actually PLAYING is left alone unless it's way off —
+       correcting a live song by a few seconds is an audible jump backwards.
+       A paused one gets the full resync (that's the rejoin path). */
+    var limit = stageAudio.paused ? 4 : 10;
+    if (Math.abs(drift) > limit) { try { stageAudio.currentTime = Math.max(0, cur.elapsed || 0); } catch (e) {} }
   }
   if (stageAudio.paused) { var pr = stageAudio.play(); if (pr) pr.catch(function(){ refreshPill(); }); }
   refreshPill();
