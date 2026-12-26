@@ -105,8 +105,10 @@ const server = http.createServer(async (req, res) => {
     const u = authUser(req); if (!u) return json(res, 401, { error: 'Not logged in' });
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
     if (!q) return json(res, 400, { error: 'Empty search' });
-    try { return json(res, 200, { results: await searchSoundCloud(q) }); }
-    catch (e) { return json(res, 502, { error: 'Search failed — try again' }); }
+    try {
+      const results = url.searchParams.get('src') === 'yt' ? await searchYouTube(q) : await searchSoundCloud(q);
+      return json(res, 200, { results });
+    } catch (e) { return json(res, 502, { error: 'Search failed — try again' }); }
   }
   if (url.pathname.startsWith('/audio/')) {
     // the site's own player: cached track audio, streamed by this server
@@ -149,11 +151,13 @@ function runYtdlp(args, timeoutMs) {
   });
 }
 async function searchSoundCloud(q) {
-  const hit = searchCache.get(q.toLowerCase());
+  const ck = 'sc:' + q.toLowerCase();
+  const hit = searchCache.get(ck);
   if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.results;
   const out = await runYtdlp(['--no-warnings', '--flat-playlist', '-J', 'scsearch12:' + q], 30000);
   const data = JSON.parse(out);
   const results = (data.entries || []).filter(e => e && e.id && e.webpage_url).map(e => ({
+    source: 'sc',
     trackId: String(e.id),
     pageUrl: e.webpage_url,
     title: String(e.title || 'Untitled').slice(0, 120),
@@ -161,8 +165,45 @@ async function searchSoundCloud(q) {
     duration: Math.round(e.duration || 0) || 240,
     artwork: e.thumbnail || '',
   }));
-  searchCache.set(q.toLowerCase(), { at: Date.now(), results });
+  searchCache.set(ck, { at: Date.now(), results });
   return results;
+}
+
+// ---------- youtube search (video-embed songs — the classic plug.dj stage) ----------
+// Returns [{ videoId, title, author, duration }]. These songs play through the
+// embedded YouTube player in each browser (video on stage); phone autoplay
+// rules apply to them, unlike site-played tracks.
+function durToSec(t) { if (!t) return 240; const p = String(t).split(':').map(Number); return p.reduce((a, n) => a * 60 + (n || 0), 0) || 240; }
+async function searchYouTube(q) {
+  const ck = 'yt:' + q.toLowerCase();
+  const hit = searchCache.get(ck);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.results;
+  const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 9000);
+  const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(q), {
+    signal: ctrl.signal,
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  clearTimeout(to);
+  const html = await r.text();
+  const m = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
+  if (!m) throw new Error('no ytInitialData');
+  const data = JSON.parse(m[1]);
+  const out = []; const seen = new Set();
+  (function walk(node) {
+    if (!node || typeof node !== 'object' || out.length >= 12) return;
+    if (node.videoRenderer) {
+      const v = node.videoRenderer;
+      const title = v.title && ((v.title.runs || []).map(x => x.text).join('') || v.title.simpleText);
+      if (v.videoId && title && !seen.has(v.videoId)) {
+        seen.add(v.videoId);
+        const author = v.longBylineText && (v.longBylineText.runs || [])[0] && v.longBylineText.runs[0].text;
+        out.push({ source: 'yt', videoId: v.videoId, title, author: author || '', duration: durToSec(v.lengthText && v.lengthText.simpleText) });
+      }
+    }
+    for (const k of Object.keys(node)) walk(node[k]);
+  })(data);
+  searchCache.set(ck, { at: Date.now(), results: out });
+  return out;
 }
 
 // ---------- server-side audio cache (the site plays it, like the bot) ----------
