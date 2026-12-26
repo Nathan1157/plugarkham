@@ -3,12 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.4 live)</title>
+<title>Arkham — plug.dj remake (v0.6.1 live)</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
   body { background:#000; color:#dfe3ee; font-family:"Helvetica Neue", Arial, sans-serif; overflow:hidden; font-size:13px;
-    display:flex; flex-direction:column; height:100dvh; }
+    display:flex; flex-direction:column; height:100dvh;
+    position:fixed; inset:0; width:100%; /* app-shell lock: the page itself can never scroll or drift sideways on a phone */ }
   #header { height:46px; background:#1a1a24; border-bottom:1px solid #000; display:flex; align-items:center; padding:0 12px; gap:12px; position:relative; z-index:5; }
   #header .roominfo { line-height:1.15; }
   #header .roominfo .rn { color:#fff; font-size:13px; }
@@ -74,7 +75,7 @@
   #songset input { flex:1; background:#0e0e16; border:1px solid #2a2a3d; border-radius:4px; color:#fff; padding:7px 8px; font-size:11.5px; outline:none; min-width:0; }
   #songset button { background:#7a4fd0; color:#fff; border:none; border-radius:4px; padding:7px 10px; cursor:pointer; font-size:11.5px; }
   #songstat { padding:0 12px 8px; font-size:11px; color:#8f96ac; border-bottom:1px solid #262633; }
-  #results { border-bottom:1px solid #262633; max-height:46%; overflow-y:auto; }
+  #results { border-bottom:1px solid #262633; flex:none; max-height:34vh; overflow-y:auto; -webkit-overflow-scrolling:touch; }
   .res { display:flex; gap:8px; padding:7px 10px; align-items:center; border-top:1px solid #1d1d2a; }
   .res:first-child { border-top:none; }
   .res img { width:64px; height:36px; object-fit:cover; border-radius:3px; flex:none; }
@@ -82,7 +83,7 @@
   .res .rt .ttl { color:#eef; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .res .rt .sub { color:#8f96ac; font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .res button { background:#7a4fd0; color:#fff; border:none; border-radius:4px; padding:6px 9px; cursor:pointer; font-size:11px; flex:none; }
-  #chat { flex:1; overflow-y:auto; padding:6px 0; }
+  #chat { flex:1 1 0; min-height:0; overflow-y:auto; padding:6px 0; }
   .msg { display:flex; gap:8px; padding:5px 12px; }
   .msg .av { width:24px; height:24px; flex:none; margin-top:1px; overflow:hidden; }
   .msg .tx { line-height:1.3; min-width:0; flex:1; }
@@ -184,7 +185,7 @@
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.4</span></div>
+      <div id="sidetools"><span>Arkham room — live build v0.6.1</span></div>
       <div id="pinned">Welcome to the ArkhamNetwork room. Set a song, join the wait list, and when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
       <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
       <div id="songstat">No song set yet.</div>
