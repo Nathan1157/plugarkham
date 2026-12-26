@@ -1,0 +1,1 @@
+The GitHub copy is flat on purpose: index.html is the room page, server.js + package.json are the separate sync server (they live in a server/ folder in the working copy). Run locally with: npm install ws, then node server.js, then open http://localhost:8080
