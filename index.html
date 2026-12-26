@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.10 live)</title>
+<title>Arkham — plug.dj remake (v0.13 live)</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
@@ -90,6 +90,11 @@
   .srcbtn.on { background:#7a4fd0; color:#fff; border-color:#7a4fd0; font-weight:700; }
   #artFallback { display:none; position:absolute; inset:0; background:linear-gradient(135deg,#2a1650,#57196b 55%,#8a2a6b); color:#fff;
     align-items:center; justify-content:center; text-align:center; padding:18px; font-size:19px; font-weight:800; line-height:1.35; }
+  #playOverlay { display:none; position:absolute; inset:0; z-index:5; pointer-events:none; flex-direction:column;
+    align-items:center; justify-content:center; gap:8px; background:rgba(5,5,15,.45); text-align:center; padding:16px; }
+  #playOverlay .po-big { font-size:30px; font-weight:900; color:#fff; letter-spacing:1px; text-shadow:0 2px 14px rgba(0,0,0,.8); animation:poPulse 1.4s ease-in-out infinite; }
+  #playOverlay .po-sub { font-size:12px; color:#cfd3e6; text-shadow:0 1px 8px rgba(0,0,0,.9); }
+  @keyframes poPulse { 0%,100% { transform:scale(1); opacity:1; } 50% { transform:scale(1.06); opacity:.85; } }
   /* stage sound pill — browsers demand one tap before sound; video autoplays muted until then */
   #soundpill { position:absolute; left:50%; transform:translateX(-50%); bottom:118px; z-index:9; background:#ac76ff; color:#fff;
     font-weight:800; font-size:13px; padding:9px 16px; border-radius:999px; cursor:pointer; display:none; box-shadow:0 4px 18px rgba(0,0,0,.5); }
@@ -191,6 +196,7 @@
         <div class="idle" id="idle">The stage is empty.<br>Find a song in the panel on the right — setting it puts you in line.</div>
         <img id="artwork" alt="" style="display:none; position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#0a0a18;">
         <div id="artFallback"></div>
+        <div id="playOverlay"><div class="po-big">▶ TAP TO PLAY</div><div class="po-sub">YouTube makes phones tap once — the 🎧 site player doesn't</div></div>
         <div id="player"></div>
         <audio id="stageAudio" preload="auto"></audio>
       </div></div>
@@ -201,6 +207,7 @@
       <div id="decks"><div class="djav" id="djav"></div><div class="table"></div></div>
       <div id="controls">
         <button id="join"><span class="ic">👥</span><span class="tx">Join Wait List</span></button>
+        <button id="skipbtn" style="display:none; background:#2b2b38; color:#ffb3b3; border:1px solid #6e2b2b; border-radius:3px; padding:9px 14px; font-size:13px; cursor:pointer;">⏭ Skip</button>
         <div id="votes">
           <button class="vbtn" id="woot">⬆ Woot!<span class="c" id="wootc">0</span></button>
           <button class="vbtn" id="grab">★ Grab<span class="c" id="grabc">0</span></button>
@@ -211,7 +218,7 @@
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.10</span></div>
+      <div id="sidetools"><span>Arkham room — live build v0.13</span></div>
       <div id="pinned">Welcome to the ArkhamNetwork room. Set a song and you're in line automatically — when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
       <div id="findrow"><button id="openSearch">🎵 Find a song — set your next track</button><div id="nextsong">No song set yet.</div></div>
       <div id="chat"></div>
@@ -229,14 +236,14 @@
   <!-- full-screen song finder (takes over the screen, like an app page) -->
   <div id="searchOverlay">
     <div class="so-head"><span class="t">🎵 Find a song</span><button id="closeSearch">✕ Close</button></div>
-    <div id="srcrow">
-      <button id="srcYt" class="srcbtn">🎬 YouTube — video on stage</button>
-      <button id="srcSc" class="srcbtn">🎧 Site player — always plays</button>
+    <div id="srcrow" style="display:none">
+      <button id="srcYt" class="srcbtn">🎬 YouTube — video + synced sound</button>
+      <button id="srcSc" class="srcbtn">🎧 Site player — plays by itself</button>
     </div>
     <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
     <div id="songstat">Search for anything — or paste a link — then tap Set on the one you want.</div>
     <div id="results"></div>
-    <div class="so-foot">🎬 YouTube songs put the real video on stage, but phones decide whether it autoplays (muted start, tap the sound pill if it sits paused). 🎧 Site-player songs are grabbed by the server itself, so they always start — stage shows the cover art instead of video, and ⚠ 0:30 results are previews there. Whatever you Set becomes your next song AND puts you in the wait list — it plays when your turn comes.</div>
+    <div class="so-foot">Search finds the real YouTube versions. When you Set one, the site grabs that video's own audio on the server and plays it through the site player — it starts on its own, and the whole room hears one clock. The video rides on stage muted, following the same position (tap the stage if the picture sits paused). Whatever you Set becomes your next song AND puts you in the wait list — it plays when your turn comes.</div>
   </div>
 
   <!-- change password (styled, in-app — no browser prompt) -->
@@ -469,7 +476,7 @@ var soundOn = false;
 var stageAudio = document.getElementById('stageAudio');
 document.getElementById('artwork').addEventListener('error', function(){
   this.style.display = 'none';
-  if (roomState && roomState.current && roomState.current.source === 'sc') {
+  if (roomState && roomState.current && (roomState.current.audioKey || roomState.current.source === 'sc')) {
     var fb = document.getElementById('artFallback');
     fb.textContent = '🎧 ' + roomState.current.title; fb.style.display = 'flex';
   }
@@ -477,7 +484,12 @@ document.getElementById('artwork').addEventListener('error', function(){
 function unlockAudio(){
   soundOn = true;
   try { if (stageAudio && stageAudio.dataset.key) { var pr = stageAudio.play(); if (pr) pr.catch(function(){}); } } catch (e) {}
-  try { if (ytPlayer && ytPlayer.unMute) { ytPlayer.unMute(); ytPlayer.setVolume(85); if (roomState && roomState.current) ytPlayer.playVideo(); } } catch (e) {}
+  try { /* unmute the video ONLY when the video is the sound (unsynced fallback);
+           on synced songs the video stays muted — its sound would double the stream */
+    var cur = roomState && roomState.current;
+    if (ytPlayer && ytPlayer.unMute && cur && cur.source === 'yt' && !cur.audioKey) { ytPlayer.unMute(); ytPlayer.setVolume(85); ytPlayer.playVideo(); }
+    else if (ytPlayer && ytPlayer.playVideo && cur && cur.source === 'yt') { ytPlayer.mute(); ytPlayer.playVideo(); }
+  } catch (e) {}
   document.getElementById('soundpill').style.display = 'none';
 }
 document.getElementById('soundpill').onclick = unlockAudio;
@@ -497,7 +509,7 @@ document.addEventListener('pointerdown', function(){
     try { stageAudio.src = SILENT_MP3; var pp = stageAudio.play(); if (pp) pp.then(function(){ if (!stageAudio.dataset.key) { stageAudio.pause(); stageAudio.removeAttribute('src'); } }).catch(function(){}); } catch (e) {}
   }
   if (!roomState || !roomState.current) return;
-  if (roomState.current.source === 'sc') { if (stageAudio.paused && stageAudio.dataset.key) unlockAudio(); }
+  if (roomState.current.audioKey || roomState.current.source === 'sc') { if (stageAudio.paused && stageAudio.dataset.key) unlockAudio(); }
   else if (!roomState.current.loading) {
     syncPlayback(roomState.current);
     /* if the embed is sitting cued/paused, THIS tap is the gesture phone
@@ -514,10 +526,25 @@ function refreshPill(){
   var pill = document.getElementById('soundpill');
   var cur = roomState && roomState.current;
   if (!cur || cur.loading) { pill.style.display = 'none'; return; }
-  if (cur.source === 'sc') { pill.style.display = stageAudio.paused ? 'block' : 'none'; pill.textContent = stageAudio.paused ? '🔊 Tap to play' : pill.textContent; return; }
+  if (cur.audioKey || cur.source === 'sc') { pill.style.display = stageAudio.paused ? 'block' : 'none'; pill.textContent = stageAudio.paused ? '🔊 Tap to play' : pill.textContent; return; }
   pill.style.display = soundOn ? 'none' : 'block';
 }
 setInterval(refreshPill, 1200);
+/* the cued-YouTube state, made unmissable: if a video song is loaded but not
+   actually playing, the stage says so in giant letters (tap lands anywhere —
+   the gesture handler spends it forcing the video to start) */
+function updatePlayOverlay(){
+  var ov = document.getElementById('playOverlay'), show = false;
+  var c = roomState && roomState.current;
+  if (c && c.source === 'yt' && !c.audioKey && !c.loading) {
+    if (ytReady && ytPlayer && ytPlayer.getPlayerState) {
+      var st = -2; try { st = ytPlayer.getPlayerState(); } catch (e) {}
+      show = !(st === 1 || st === 3);
+    } else show = true;
+  }
+  ov.style.display = show ? 'flex' : 'none';
+}
+setInterval(updatePlayOverlay, 800);
 function onYouTubeIframeAPIReady(){
   ytPlayer = new YT.Player('player', { playerVars: { controls: 0, disablekb: 1, rel: 0, autoplay: 1, playsinline: 1 },
     events: { onReady: function(e){
@@ -525,6 +552,22 @@ function onYouTubeIframeAPIReady(){
       try { e.target.getIframe().setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture'); } catch (err) {}
       if (roomState) renderState(roomState);
     } } });
+}
+/* the video as a silent picture layer over synced audio: loaded at the
+   room's position, kept muted, re-seeked if it drifts from the server clock */
+function slaveVideo(cur){
+  document.getElementById('player').style.display = '';
+  document.getElementById('artwork').style.display = 'none';
+  document.getElementById('artFallback').style.display = 'none';
+  if (!ytReady || !ytPlayer || !ytPlayer.loadVideoById) return;
+  if (ytPlayer.mute) ytPlayer.mute();
+  if (currentVideo !== cur.videoId) {
+    currentVideo = cur.videoId;
+    ytPlayer.loadVideoById({ videoId: cur.videoId, startSeconds: Math.max(0, cur.elapsed || 0) });
+  } else if (ytPlayer.getCurrentTime && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) {
+    var drift = (cur.elapsed || 0) - ytPlayer.getCurrentTime();
+    if (Math.abs(drift) > 4) ytPlayer.seekTo(cur.elapsed, true);
+  }
 }
 function syncPlayback(cur){
   var idle = document.getElementById('idle'), art = document.getElementById('artwork');
@@ -540,8 +583,17 @@ function syncPlayback(cur){
     idle.style.display = 'flex'; art.style.display = 'none'; return;
   }
   idle.style.display = 'none';
-  if (cur.source === 'sc') { syncSiteAudio(cur); return; }
-  /* youtube video songs */
+  if (cur.audioKey || cur.source === 'sc') {
+    /* THE SYNCED PATH — the server-streamed audio is the room's one clock.
+       A YouTube pick with a synced twin also shows its video, muted, slaved
+       to the same position; the sound never comes from the video. */
+    syncSiteAudio(cur);
+    if (cur.source === 'yt' && cur.videoId) slaveVideo(cur);
+    else { if (ytReady && ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo(); document.getElementById('player').style.display = 'none'; currentVideo = null; }
+    return;
+  }
+  /* youtube fallback (no streamable twin found): the old embed behavior —
+     unsynced, tap-to-play; the stage overlay says so */
   art.style.display = 'none'; document.getElementById('artFallback').style.display = 'none';
   document.getElementById('player').style.display = '';
   if (stageAudio.dataset.key) { try { stageAudio.pause(); stageAudio.removeAttribute('src'); stageAudio.dataset.key = ''; } catch (e) {} }
@@ -558,12 +610,11 @@ function syncPlayback(cur){
    the same element every song, so one tap unlocks sound for the whole visit */
 function syncSiteAudio(cur){
   var art = document.getElementById('artwork'), fb = document.getElementById('artFallback');
-  if (ytReady && ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
-  document.getElementById('player').style.display = 'none';
+  var visual = cur.artwork || (cur.videoId ? 'https://i.ytimg.com/vi/' + cur.videoId + '/hqdefault.jpg' : '');
   fb.style.display = 'none';
-  if (cur.artwork) { if (art.src !== cur.artwork) art.src = cur.artwork; art.style.display = 'block'; }
+  if (visual) { if (art.src !== visual) art.src = visual; art.style.display = 'block'; }
   else { art.style.display = 'none'; fb.textContent = '🎧 ' + cur.title; fb.style.display = 'flex'; }
-  var key = 'sc' + cur.trackId;
+  var key = cur.audioKey || ('sc' + cur.trackId);
   if (stageAudio.dataset.key !== key) {
     stageAudio.dataset.key = key;
     stageAudio.src = (SERVER || '') + '/audio/' + key;
@@ -610,6 +661,13 @@ function renderState(s){
   if (me && s.waitlist.indexOf(me.name) >= 0) joinTx.textContent = 'Leave Wait List (position ' + (s.waitlist.indexOf(me.name) + 1) + ')';
   else if (s.current && me && s.current.dj === me.name) joinTx.textContent = 'You are DJing!';
   else joinTx.textContent = 'Join Wait List';
+  /* skip: the server already honors it from the DJ (own song) and the Host
+     (anytime) — this just gives them the button the pinned message promises */
+  var skipBtn = document.getElementById('skipbtn');
+  var iAmDj = !!(s.current && me && s.current.dj === me.name);
+  var iAmHost = !!(me && me.role === 'host');
+  skipBtn.style.display = (s.current && (iAmDj || iAmHost)) ? '' : 'none';
+  skipBtn.textContent = iAmHost && !iAmDj ? '⏭ Skip (Host)' : '⏭ Skip';
   syncPlayback(s.current);
 }
 // countdown + progress ticker
@@ -633,6 +691,7 @@ document.getElementById('join').onclick = function(){
 ['woot', 'grab', 'meh'].forEach(function(v){
   document.getElementById(v).onclick = function(){ if (ws) ws.send(JSON.stringify({ type: 'vote', vote: v })); };
 });
+document.getElementById('skipbtn').onclick = function(){ if (ws) ws.send(JSON.stringify({ type: 'skip' })); };
 function parseVideoId(txt){
   var m = String(txt).match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})/);
   return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(txt.trim()) ? txt.trim() : null);
@@ -651,7 +710,7 @@ document.getElementById('setsong').onclick = function(){
   }
 };
 /* search by words — two catalogs: YouTube (video stage) or site player (SoundCloud) */
-var searchSrc = localStorage.getItem('plugarkham_src') || 'yt';
+var searchSrc = 'yt'; /* YouTube is the catalog; the server fetches the audio itself */ /* default: the source that starts untouched */
 function paintSrcBtns(){
   document.getElementById('srcYt').classList.toggle('on', searchSrc === 'yt');
   document.getElementById('srcSc').classList.toggle('on', searchSrc === 'sc');
@@ -685,7 +744,7 @@ function doSearch(q){
         d.querySelector('button').onclick = function(){
           if (document.activeElement) document.activeElement.blur();
           unlockAudio();
-          if (v.source === 'yt') ws.send(JSON.stringify({ type: 'setSong', videoId: v.videoId, title: v.title, duration: v.duration }));
+          if (v.source === 'yt') ws.send(JSON.stringify({ type: 'setSong', videoId: v.videoId, title: v.title, duration: v.duration, author: v.author || '' }));
           else ws.send(JSON.stringify({ type: 'setSong', source: 'sc', trackId: v.trackId, pageUrl: v.pageUrl, title: v.title, duration: v.duration, artwork: v.artwork }));
           box.innerHTML = '';
           document.getElementById('searchOverlay').classList.remove('open'); /* picked — back to the room */

@@ -17,7 +17,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8080;
@@ -262,6 +262,72 @@ function fetchMeta(song) {
   job.catch(() => null).finally(() => metaJobs.delete(key));
   return job;
 }
+/* Sync rule (Nathan): the room hears ONE clock — the server-streamed audio.
+   YouTube is the CATALOG (search, canonical versions); the droplet then
+   fetches the chosen video's OWN audio and re-streams it — the Discord-bot
+   model. The fetch route is the bot's, verbatim where it matters: the bot's
+   cookies, the bgutil PO-token plugin (installed in the bot's venv), and
+   --js-runtimes node (the n-challenge solver needs it; without that flag
+   YouTube returns only storyboards — verified 2026-12-25). The video then
+   rides along as a muted visual slaved to the same clock. If the fetch
+   genuinely fails, the song falls back to the embed (marked unsynced). */
+const YT_COOKIES = '/home/nathan/wildcard/cookies.txt';
+const FFPROBE = '/home/nathan/wildcard/bin/ffprobe';
+function ytFetchArgs(extra) {
+  const args = ['--no-warnings', '--js-runtimes', 'node'];
+  try { if (fs.existsSync(YT_COOKIES)) args.push('--cookies', YT_COOKIES); } catch {}
+  return args.concat(extra);
+}
+function probeDuration(file) {
+  return new Promise(resolve => {
+    execFile(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file],
+      { timeout: 10000 }, (err, out) => resolve(err ? 0 : Math.round(parseFloat(out) || 0)));
+  });
+}
+const ytDurations = new Map();
+function ensureYtAudio(song) {
+  const key = 'yt' + song.videoId;
+  const have = audioFileFor(key);
+  if (have) {
+    if (!ytDurations.has(key)) ytDurations.set(key, probeDuration(have));
+    return ytDurations.get(key).then(d => { if (d) song.audioDuration = d; return have; });
+  }
+  if (audioJobs.has(key)) return audioJobs.get(key);
+  const job = (async () => {
+    const url = 'https://www.youtube.com/watch?v=' + song.videoId;
+    await runYtdlp(ytFetchArgs(['--ffmpeg-location', FFMPEG,
+      '-f', '251/140/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio',
+      '-o', path.join(AUDIO_DIR, key + '.%(ext)s'), url]), 120000);
+    const f = audioFileFor(key);
+    if (!f) throw new Error('youtube fetch produced no file');
+    const d = await probeDuration(f);
+    if (d) { song.audioDuration = d; ytDurations.set(key, Promise.resolve(d)); }
+    pruneAudio();
+    return f;
+  })();
+  audioJobs.set(key, job);
+  job.catch(() => {}).finally(() => audioJobs.delete(key));
+  return job;
+}
+async function resolveAudioForYt(song) {
+  if (song.audioKey || song.resolveFailed) return song;
+  if (song._resolving) return song._resolving;
+  song._resolving = (async () => {
+    try {
+      await ensureYtAudio(song);
+      song.audioKey = 'yt' + song.videoId;
+    } catch (e) {
+      console.log('ytFetch failed for', song.videoId, JSON.stringify(song.title), '-', String(e.message || e).slice(0, 160));
+      song.resolveFailed = true;
+    }
+    return song;
+  })();
+  return song._resolving;
+}
+function ensureSongAudio(song) {
+  if (song.audioKey && song.audioKey.startsWith('yt')) return ensureYtAudio(song);
+  return ensureAudio({ trackId: song.audioTrackId, pageUrl: song.audioPageUrl }); // legacy twin path
+}
 function ensureAudio(song) {
   const key = 'sc' + song.trackId;
   fetchMeta(song).catch(() => {});
@@ -337,6 +403,11 @@ function startCurrent(song, key) {
   if (song.source === 'sc') { // last word on what's actually playing: the file's own metadata
     const meta = resolvedMeta.get('sc' + song.trackId);
     if (meta) { song.title = meta.title; if (meta.uploader) song.uploader = meta.uploader; if (meta.duration >= 10) song.duration = meta.duration; }
+    song.audioKey = 'sc' + song.trackId;
+  }
+  if (song.source === 'yt' && song.audioKey) { // the fetched audio is the room clock
+    song.synced = true;
+    if (song.audioDuration) song.duration = song.audioDuration;
   }
   room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: false };
   room.history.push({ ...room.current }); if (room.history.length > 50) room.history.shift();
@@ -368,7 +439,32 @@ function advance() {
       });
       return;
     }
-    startCurrent(song, key); return; // youtube-embed songs start immediately, as before
+    if (song.audioKey) {
+      // youtube pick with its own audio fetched — plays through the site
+      // player, synced for everyone; the video is a muted visual on the clock
+      room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: true };
+      broadcastState();
+      ensureSongAudio(song).then(() => {
+        if (seq !== loadSeq || !room.current || room.current.djKey !== key) return;
+        startCurrent(song, key);
+      }).catch(() => {
+        if (seq !== loadSeq) return;
+        sysChat('Could not load the synced audio for "' + song.title + '" — skipping it.');
+        advance();
+      });
+      return;
+    }
+    if (song.resolveFailed) { startCurrent(song, key); return; } // no twin anywhere — old embed behavior, unsynced
+    // twin still resolving (it starts at Set time, so this is rare): hold the
+    // stage in "loading" until it lands, then branch synced or fallback
+    room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: true };
+    broadcastState();
+    resolveAudioForYt(song).then(() => {
+      if (seq !== loadSeq || !room.current || room.current.djKey !== key) return;
+      advance(); // re-enter with the same DJ front-of-mind via a fresh pick below
+    });
+    room.waitlist.unshift(key); // advance() above consumed this DJ — put them back at the front for the re-pick
+    return;
   }
   broadcastState();
 }
@@ -411,7 +507,9 @@ wss.on('connection', ws => {
       const vid = String(m.videoId || '');
       if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return send(ws, { type: 'error', error: 'That does not look like a YouTube link' });
       console.log('setSong', users[me].name, 'yt', vid, JSON.stringify(String(m.title || '')));
-      room.nextSong.set(me, { source: 'yt', videoId: vid, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 30), 900) });
+      const ytSong = { source: 'yt', videoId: vid, title: String(m.title || 'Untitled').slice(0, 120), author: String(m.author || '').slice(0, 80), duration: Math.min(Math.max(+m.duration || 240, 30), 900) };
+      room.nextSong.set(me, ytSong);
+      resolveAudioForYt(ytSong).catch(() => {}); // find + download the synced twin while they wait
       autoQueue(me);
       send(ws, { type: 'songSet', title: room.nextSong.get(me).title });
       if (!room.current) advance(); // room was idle — a queued DJ with a song starts now
