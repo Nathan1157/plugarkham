@@ -7,7 +7,8 @@
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
-  body { background:#000; color:#dfe3ee; font-family:"Helvetica Neue", Arial, sans-serif; overflow:hidden; font-size:13px; }
+  body { background:#000; color:#dfe3ee; font-family:"Helvetica Neue", Arial, sans-serif; overflow:hidden; font-size:13px;
+    display:flex; flex-direction:column; height:100dvh; }
   #header { height:46px; background:#1a1a24; border-bottom:1px solid #000; display:flex; align-items:center; padding:0 12px; gap:12px; position:relative; z-index:5; }
   #header .roominfo { line-height:1.15; }
   #header .roominfo .rn { color:#fff; font-size:13px; }
@@ -20,7 +21,7 @@
   #header .right { margin-left:auto; display:flex; align-items:center; gap:12px; color:#c6c9d8; font-size:12px; }
   #header .right button { background:#2b2b38; color:#e8eaf2; border:1px solid #3a3a4e; border-radius:4px; padding:5px 10px; cursor:pointer; font-size:12px; }
   #header .right button:hover { background:#3a3a52; }
-  #main { display:flex; height:calc(100% - 46px - 46px); }
+  #main { display:flex; flex:1; min-height:0; }
   #room { flex:1; position:relative; overflow:hidden;
     background:linear-gradient(#141033 0%, #2a1650 34%, #4b1e56 55%, #6e2358 68%, #3a1c33 69%, #241219 100%); }
   .star { position:absolute; background:#fff; border-radius:50%; opacity:.85; }
@@ -35,6 +36,7 @@
   #screenwrap { position:absolute; left:50%; top:14px; transform:translateX(-50%); width:46%; max-width:520px; z-index:3; }
   #screen { background:#0a0a18; border:2px solid #7a4fd0; aspect-ratio:16/8.2; position:relative; overflow:hidden; }
   #screen #player, #screen #player iframe { width:100%; height:100%; }
+  #screen iframe { pointer-events:none; } /* the video never swallows taps — the room stays usable while a song plays */
   #screen .idle { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#9aa0b5; font-size:13px; text-align:center; padding:10px;
     background:linear-gradient(160deg,#1d2b4d 0%,#0e1526 45%,#241433 100%); }
   #screen .prog { position:absolute; top:0; left:0; height:3px; width:0%; background:#e8e8f2; opacity:.9; z-index:2; }
@@ -117,22 +119,30 @@
   /* ===== phones / narrow screens: stack the room over the chat ===== */
   @media (max-width: 860px) {
     #main { flex-direction:column; }
-    #room { flex:none; height:54%; }
-    #side { width:100%; flex:1; border-left:none; border-top:1px solid #000; }
-    #header { gap:7px; padding:0 8px; }
+    #room { flex:none; height:52%; }
+    #side { width:100%; flex:1; min-height:0; border-left:none; border-top:1px solid #000; }
+    /* header becomes two clean rows: room+buttons, then song line — nothing overlaps */
+    #header { flex-wrap:wrap; height:auto; min-height:46px; row-gap:2px; padding:5px 8px; }
+    #header .roominfo { flex:1; min-width:0; }
+    #header .roominfo .rn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     #header .roominfo .host { display:none; }
-    #header .songinfo { position:static; transform:none; flex:1; min-width:0; }
-    #header .right { gap:7px; }
+    #header .star { display:none; }
+    #header .songinfo { position:static; transform:none; order:5; flex:1 1 100%; max-width:100%; text-align:left; display:flex; gap:8px; align-items:baseline; }
+    #header .songinfo .sn { flex:1; }
+    #header .right { gap:6px; }
     #header .right button { padding:5px 7px; font-size:11px; }
-    #screenwrap { width:82%; }
-    #fan { width:135%; top:96px; }
-    #floor { width:94%; bottom:78px; }
-    #decks { bottom:46px; }
-    #controls { transform:translateX(-50%); gap:10px; bottom:6px; }
-    .vbtn { min-width:52px; padding:5px 8px 4px; }
-    #join .tx { padding:9px 10px; font-size:12px; }
+    #screenwrap { width:64%; top:8px; }
+    #fan { width:112%; top:64px; }
+    #fanCore { top:196px; }
+    #floor { width:94%; bottom:84px; }
+    #decks { bottom:50px; }
+    /* controls: full-width centered row, nothing clipped off the edge */
+    #controls { left:0; right:0; transform:none; justify-content:center; gap:10px; bottom:6px; padding:0 8px; }
+    #votes { flex:0 1 auto; }
+    .vbtn { min-width:0; padding:5px 11px 4px; }
+    #join .tx { padding:9px 10px; font-size:12px; white-space:nowrap; }
     .cactus { display:none; }
-    #moon { right:6%; }
+    #moon { right:6%; top:30px; }
   }
 </style>
 </head>
@@ -302,11 +312,20 @@ document.getElementById('authBtn').onclick = function(){
   if (me) { localStorage.removeItem('plugarkham_token'); location.reload(); }
   else document.getElementById('authModal').classList.add('open');
 };
+/* auto-login on the same device: the saved token signs you back in on every
+   refresh. The token is ONLY thrown away when the server itself says it's
+   invalid (401) — a tunnel hiccup or a restart keeps your login saved and
+   the restore retries instead of dumping you at the login box. */
 if (token) {
-  fetch(SERVER + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
-    .then(function(r){ return r.ok ? r.json() : Promise.reject(); })
-    .then(function(j){ onLoggedIn(j.user); })
-    .catch(function(){ localStorage.removeItem('plugarkham_token'); });
+  (function restore(attempt){
+    fetch(SERVER + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
+      .then(function(r){
+        if (r.status === 401) { localStorage.removeItem('plugarkham_token'); token = ''; return null; }
+        return r.ok ? r.json() : Promise.reject(new Error('server busy'));
+      })
+      .then(function(j){ if (j) onLoggedIn(j.user); })
+      .catch(function(){ if (attempt < 3) setTimeout(function(){ restore(attempt + 1); }, 1500); });
+  })(0);
 }
 
 /* ================= customizer ================= */
@@ -349,7 +368,11 @@ function connect(){
     var m = JSON.parse(ev.data);
     if (m.type === 'state') renderState(m);
     else if (m.type === 'chat') addChat(m);
-    else if (m.type === 'songSet') document.getElementById('songstat').textContent = 'Your next song: ' + m.title;
+    else if (m.type === 'songSet') {
+      var inQ = roomState && me && roomState.waitlist.indexOf(me.name) >= 0;
+      var djing = roomState && roomState.current && me && roomState.current.dj === me.name;
+      document.getElementById('songstat').textContent = 'Your next song: ' + m.title + ((inQ || djing) ? '' : ' — now tap Join Wait List to get in line.');
+    }
     else if (m.type === 'error') addChat({ user: '*room*', role: 'system', text: m.error, ts: Date.now() });
     else if (m.type === 'welcome') document.getElementById('connstat').textContent = 'connected as ' + m.you.name;
   };
@@ -441,6 +464,7 @@ function parseVideoId(txt){
   return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(txt.trim()) ? txt.trim() : null);
 }
 document.getElementById('setsong').onclick = function(){
+  if (document.activeElement) document.activeElement.blur(); /* dismiss the phone keyboard so the room is usable again */
   var q = document.getElementById('songurl').value.trim();
   var vid = parseVideoId(q);
   if (!vid) { doSearch(q); return; }
@@ -470,6 +494,7 @@ function doSearch(q){
         d.querySelector('.ttl').textContent = v.title;
         d.querySelector('.sub').textContent = (v.author ? v.author + ' · ' : '') + fmtDur(v.duration);
         d.querySelector('button').onclick = function(){
+          if (document.activeElement) document.activeElement.blur();
           ws.send(JSON.stringify({ type: 'setSong', videoId: v.videoId, title: v.title, duration: v.duration }));
           box.innerHTML = '';
         };
