@@ -278,6 +278,10 @@ function broadcast(obj) { for (const p of room.present.values()) send(p.ws, obj)
 function broadcastState() { broadcast(stateSnapshot()); }
 function sysChat(text) { broadcast({ type: 'chat', user: '*room*', role: 'system', text, ts: Date.now() }); }
 
+/* setting a song IS joining the line — no separate queue step (Nathan's ask) */
+function autoQueue(key) {
+  if (!room.waitlist.includes(key) && (!room.current || room.current.djKey !== key)) room.waitlist.push(key);
+}
 let loadSeq = 0; // guards async audio loads against skips/advances
 function startCurrent(song, key) {
   room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: false };
@@ -344,6 +348,7 @@ wss.on('connection', ws => {
         const song = { source: 'sc', trackId, pageUrl, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 10), 1200), artwork: String(m.artwork || '').slice(0, 300) };
         room.nextSong.set(me, song);
         ensureAudio(song).catch(() => {}); // prefetch while they wait — their turn starts instantly
+        autoQueue(me);
         send(ws, { type: 'songSet', title: song.title });
         if (!room.current) advance();
         return;
@@ -351,6 +356,7 @@ wss.on('connection', ws => {
       const vid = String(m.videoId || '');
       if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return send(ws, { type: 'error', error: 'That does not look like a YouTube link' });
       room.nextSong.set(me, { source: 'yt', videoId: vid, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 30), 900) });
+      autoQueue(me);
       send(ws, { type: 'songSet', title: room.nextSong.get(me).title });
       if (!room.current) advance(); // room was idle — a queued DJ with a song starts now
     }

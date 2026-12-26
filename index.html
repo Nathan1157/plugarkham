@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.9.1 live)</title>
+<title>Arkham — plug.dj remake (v0.10 live)</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
@@ -188,7 +188,7 @@
       <div id="fan"></div><div id="fanCore"></div>
       <div id="screenwrap"><div id="screen">
         <div class="prog" id="prog"></div>
-        <div class="idle" id="idle">The stage is empty.<br>Set your next song in the panel on the right, then join the wait list.</div>
+        <div class="idle" id="idle">The stage is empty.<br>Find a song in the panel on the right — setting it puts you in line.</div>
         <img id="artwork" alt="" style="display:none; position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#0a0a18;">
         <div id="artFallback"></div>
         <div id="player"></div>
@@ -211,8 +211,8 @@
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.9.1</span></div>
-      <div id="pinned">Welcome to the ArkhamNetwork room. Set a song, join the wait list, and when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
+      <div id="sidetools"><span>Arkham room — live build v0.10</span></div>
+      <div id="pinned">Welcome to the ArkhamNetwork room. Set a song and you're in line automatically — when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
       <div id="findrow"><button id="openSearch">🎵 Find a song — set your next track</button><div id="nextsong">No song set yet.</div></div>
       <div id="chat"></div>
       <div id="chatinput"><input id="chatbox" placeholder="Click here to join the conversation"></div>
@@ -236,7 +236,7 @@
     <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
     <div id="songstat">Search for anything — or paste a link — then tap Set on the one you want.</div>
     <div id="results"></div>
-    <div class="so-foot">🎬 YouTube songs put the real video on stage, but phones decide whether it autoplays (muted start, tap the sound pill if it sits paused). 🎧 Site-player songs are grabbed by the server itself, so they always start — stage shows the cover art instead of video, and ⚠ 0:30 results are previews there. Whatever you Set becomes your next song; join the Wait List and it plays on your turn.</div>
+    <div class="so-foot">🎬 YouTube songs put the real video on stage, but phones decide whether it autoplays (muted start, tap the sound pill if it sits paused). 🎧 Site-player songs are grabbed by the server itself, so they always start — stage shows the cover art instead of video, and ⚠ 0:30 results are previews there. Whatever you Set becomes your next song AND puts you in the wait list — it plays when your turn comes.</div>
   </div>
 
   <!-- change password (styled, in-app — no browser prompt) -->
@@ -437,7 +437,7 @@ function connect(){
     else if (m.type === 'songSet') {
       var inQ = roomState && me && roomState.waitlist.indexOf(me.name) >= 0;
       var djing = roomState && roomState.current && me && roomState.current.dj === me.name;
-      var line = 'Your next song: ' + m.title + ((inQ || djing) ? '' : ' — now tap Join Wait List to get in line.');
+      var line = 'Your next song: ' + m.title + ((inQ || djing) ? '' : ' — you are in the wait list, it plays on your turn.');
       document.getElementById('songstat').textContent = line;
       document.getElementById('nextsong').textContent = line;
     }
@@ -484,7 +484,18 @@ document.getElementById('soundpill').onclick = unlockAudio;
 /* any first tap anywhere counts as the unlock gesture for the audio element,
    and doubles as a "prime" for the YouTube player — loading the video inside
    a tap is what phone browsers actually accept for autoplay */
+/* pre-unlock: the FIRST tap anywhere (opening the finder, tapping Search…)
+   plays a silent instant through the audio element. From then on that element
+   is unlocked for the whole visit, so site-player songs start BY THEMSELVES,
+   with sound, whenever the room's turn reaches them — no tap needed at play
+   time. (YouTube embeds live under YouTube's own rules; see the pill.) */
+var SILENT_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYzLjIxLjEwMgAAAAAAAAAAAAAA//NwxAAAAAAAAAAAAEluZm8AAAAPAAAACAAAAlgAY2NjY2NjY2NjY2Njenp6enp6enp6enp6kJCQkJCQkJCQkJCQkKampqampqampqampr29vb29vb29vb29vb3T09PT09PT09PT09Pp6enp6enp6enp6enp////////////////AAAAAExhdmM2My4zMQAAAAAAAAAAAAAAACQC1AAAAAAAAAJYFFllFQAAAAAAAAAAAAAAAAD/8yDEAAAAA0gAAAAATEFNRTQuMSAoYmV0YSAxKVVVVVVMQU1FNC4xIChiZXRhIDEpVVVV//MixCcAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTQuMSAoYmV0YSAxKVVVVVX/8yDETwAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//MgxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zIMSdAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/8yLExAAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zIMTYAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/8yDE2AAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV';
+var audioPrimed = false;
 document.addEventListener('pointerdown', function(){
+  if (!audioPrimed && !stageAudio.dataset.key) {
+    audioPrimed = true;
+    try { stageAudio.src = SILENT_MP3; var pp = stageAudio.play(); if (pp) pp.then(function(){ if (!stageAudio.dataset.key) { stageAudio.pause(); stageAudio.removeAttribute('src'); } }).catch(function(){}); } catch (e) {}
+  }
   if (!roomState || !roomState.current) return;
   if (roomState.current.source === 'sc') { if (stageAudio.paused && stageAudio.dataset.key) unlockAudio(); }
   else if (!roomState.current.loading) {
@@ -521,7 +532,7 @@ function syncPlayback(cur){
     if (ytReady && ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
     try { stageAudio.pause(); stageAudio.removeAttribute('src'); stageAudio.dataset.key = ''; stageAudio.load(); } catch (e) {}
     currentVideo = null; art.style.display = 'none'; document.getElementById('artFallback').style.display = 'none';
-    idle.innerHTML = 'The stage is empty.<br>Set your next song in the panel on the right, then join the wait list.';
+    idle.innerHTML = 'The stage is empty.<br>Find a song in the panel on the right — setting it puts you in line.';
     idle.style.display = 'flex'; refreshPill(); return;
   }
   if (cur.loading) { /* server is fetching the track — stage shows a loading card */
