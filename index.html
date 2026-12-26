@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.7 live)</title>
+<title>Arkham — plug.dj remake (v0.8 live)</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
@@ -184,7 +184,9 @@
       <div id="screenwrap"><div id="screen">
         <div class="prog" id="prog"></div>
         <div class="idle" id="idle">The stage is empty.<br>Set your next song in the panel on the right, then join the wait list.</div>
+        <img id="artwork" alt="" style="display:none; position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#0a0a18;">
         <div id="player"></div>
+        <audio id="stageAudio" preload="auto"></audio>
       </div></div>
       <div class="cactus" style="left:2%; font-size:110px;">🌵</div>
       <div class="cactus" style="right:3%; font-size:130px;">🌵</div>
@@ -203,7 +205,7 @@
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.7</span></div>
+      <div id="sidetools"><span>Arkham room — live build v0.8</span></div>
       <div id="pinned">Welcome to the ArkhamNetwork room. Set a song, join the wait list, and when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
       <div id="findrow"><button id="openSearch">🎵 Find a song — set your next track</button><div id="nextsong">No song set yet.</div></div>
       <div id="chat"></div>
@@ -224,7 +226,7 @@
     <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
     <div id="songstat">Search for anything — or paste a link — then tap Set on the one you want.</div>
     <div id="results"></div>
-    <div class="so-foot">Whatever you Set becomes your next song. Join the Wait List in the room and it plays when your turn comes.</div>
+    <div class="so-foot">Songs play through the site's own player now — no YouTube embed. ⚠ 0:30 results are previews; pick a full-length one. Whatever you Set becomes your next song; join the Wait List and it plays on your turn. (Pasting a YouTube link still works, through the old video player.)</div>
   </div>
 
   <!-- change password (styled, in-app — no browser prompt) -->
@@ -454,18 +456,26 @@ chatbox.addEventListener('keydown', function(e){
    So: videos always start (muted if needed — muted autoplay is allowed), and
    one tap on the pill turns the sound on for the rest of the visit. */
 var soundOn = false;
+var stageAudio = document.getElementById('stageAudio');
 function unlockAudio(){
   soundOn = true;
+  try { if (stageAudio && stageAudio.dataset.key) { var pr = stageAudio.play(); if (pr) pr.catch(function(){}); } } catch (e) {}
   try { if (ytPlayer && ytPlayer.unMute) { ytPlayer.unMute(); ytPlayer.setVolume(85); if (roomState && roomState.current) ytPlayer.playVideo(); } } catch (e) {}
   document.getElementById('soundpill').style.display = 'none';
 }
 document.getElementById('soundpill').onclick = unlockAudio;
+/* any first tap anywhere counts as the unlock gesture for the audio element */
+document.addEventListener('pointerdown', function(){
+  if (roomState && roomState.current && roomState.current.source === 'sc' && stageAudio.paused && stageAudio.dataset.key) unlockAudio();
+}, true);
 function refreshPill(){
   var pill = document.getElementById('soundpill');
-  if (!roomState || !roomState.current || soundOn) { pill.style.display = 'none'; return; }
-  pill.style.display = 'block';
+  var cur = roomState && roomState.current;
+  if (!cur || cur.loading) { pill.style.display = 'none'; return; }
+  if (cur.source === 'sc') { pill.style.display = stageAudio.paused ? 'block' : 'none'; pill.textContent = stageAudio.paused ? '🔊 Tap to play' : pill.textContent; return; }
+  pill.style.display = soundOn ? 'none' : 'block';
 }
-setInterval(refreshPill, 1500);
+setInterval(refreshPill, 1200);
 function onYouTubeIframeAPIReady(){
   ytPlayer = new YT.Player('player', { playerVars: { controls: 0, disablekb: 1, rel: 0, autoplay: 1, playsinline: 1 },
     events: { onReady: function(e){
@@ -475,16 +485,54 @@ function onYouTubeIframeAPIReady(){
     } } });
 }
 function syncPlayback(cur){
+  var idle = document.getElementById('idle'), art = document.getElementById('artwork');
+  if (!cur) {
+    if (ytReady && ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
+    try { stageAudio.pause(); stageAudio.removeAttribute('src'); stageAudio.dataset.key = ''; stageAudio.load(); } catch (e) {}
+    currentVideo = null; art.style.display = 'none';
+    idle.innerHTML = 'The stage is empty.<br>Set your next song in the panel on the right, then join the wait list.';
+    idle.style.display = 'flex'; refreshPill(); return;
+  }
+  if (cur.loading) { /* server is fetching the track — stage shows a loading card */
+    idle.innerHTML = '⏳ Loading "' + cur.title + '"…<br>the site is grabbing the track now.';
+    idle.style.display = 'flex'; art.style.display = 'none'; return;
+  }
+  idle.style.display = 'none';
+  if (cur.source === 'sc') { syncSiteAudio(cur); return; }
+  /* youtube-embed fallback (pasted links) */
+  art.style.display = 'none';
+  document.getElementById('player').style.display = '';
+  if (stageAudio.dataset.key) { try { stageAudio.pause(); stageAudio.removeAttribute('src'); stageAudio.dataset.key = ''; } catch (e) {} }
   if (!ytReady || !ytPlayer || !ytPlayer.loadVideoById) return;
-  if (!cur) { ytPlayer.stopVideo && ytPlayer.stopVideo(); currentVideo = null; document.getElementById('idle').style.display = 'flex'; refreshPill(); return; }
-  document.getElementById('idle').style.display = 'none';
   if (currentVideo !== cur.videoId) {
     currentVideo = cur.videoId;
-    if (!soundOn && ytPlayer.mute) ytPlayer.mute(); /* muted start = autoplay the browser will actually allow */
+    if (!soundOn && ytPlayer.mute) ytPlayer.mute();
     ytPlayer.loadVideoById({ videoId: cur.videoId, startSeconds: Math.max(0, cur.elapsed || 0) });
     refreshPill();
   }
   else if (ytPlayer.getCurrentTime) { var drift = (cur.elapsed || 0) - ytPlayer.getCurrentTime(); if (Math.abs(drift) > 4) ytPlayer.seekTo(cur.elapsed, true); }
+}
+/* site-played tracks: our own <audio> element, fed by the room server —
+   the same element every song, so one tap unlocks sound for the whole visit */
+function syncSiteAudio(cur){
+  var art = document.getElementById('artwork');
+  if (ytReady && ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
+  document.getElementById('player').style.display = 'none';
+  if (cur.artwork) { if (art.src !== cur.artwork) art.src = cur.artwork; art.style.display = 'block'; }
+  var key = 'sc' + cur.trackId;
+  if (stageAudio.dataset.key !== key) {
+    stageAudio.dataset.key = key;
+    stageAudio.src = (SERVER || '') + '/audio/' + key;
+    stageAudio.addEventListener('loadedmetadata', function h(){
+      stageAudio.removeEventListener('loadedmetadata', h);
+      try { stageAudio.currentTime = Math.max(0, cur.elapsed || 0); } catch (e) {}
+    });
+  } else if (stageAudio.readyState >= 1) {
+    var drift = (cur.elapsed || 0) - stageAudio.currentTime;
+    if (Math.abs(drift) > 4) { try { stageAudio.currentTime = Math.max(0, cur.elapsed || 0); } catch (e) {} }
+  }
+  if (stageAudio.paused) { var pr = stageAudio.play(); if (pr) pr.catch(function(){ refreshPill(); }); }
+  refreshPill();
 }
 
 /* ================= rendering ================= */
@@ -572,13 +620,15 @@ function doSearch(q){
       stat.textContent = j.results.length + ' results — tap Set on the one you want:';
       j.results.forEach(function(v){
         var d = document.createElement('div'); d.className = 'res';
-        d.innerHTML = '<img src="https://i.ytimg.com/vi/' + v.videoId + '/hqdefault.jpg"><div class="rt"><div class="ttl"></div><div class="sub"></div></div><button>Set</button>';
+        d.innerHTML = '<img><div class="rt"><div class="ttl"></div><div class="sub"></div></div><button>Set</button>';
+        var img = d.querySelector('img');
+        if (v.artwork) img.src = v.artwork; else img.style.visibility = 'hidden';
         d.querySelector('.ttl').textContent = v.title;
-        d.querySelector('.sub').textContent = (v.author ? v.author + ' · ' : '') + fmtDur(v.duration);
+        d.querySelector('.sub').textContent = (v.author ? v.author + ' · ' : '') + fmtDur(v.duration) + (v.duration <= 35 ? ' · ⚠ likely a preview' : '');
         d.querySelector('button').onclick = function(){
           if (document.activeElement) document.activeElement.blur();
           unlockAudio();
-          ws.send(JSON.stringify({ type: 'setSong', videoId: v.videoId, title: v.title, duration: v.duration }));
+          ws.send(JSON.stringify({ type: 'setSong', source: 'sc', trackId: v.trackId, pageUrl: v.pageUrl, title: v.title, duration: v.duration, artwork: v.artwork }));
           box.innerHTML = '';
           document.getElementById('searchOverlay').classList.remove('open'); /* picked — back to the room */
         };

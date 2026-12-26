@@ -17,6 +17,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { spawn } = require('child_process');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8080;
@@ -104,8 +105,16 @@ const server = http.createServer(async (req, res) => {
     const u = authUser(req); if (!u) return json(res, 401, { error: 'Not logged in' });
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
     if (!q) return json(res, 400, { error: 'Empty search' });
-    try { return json(res, 200, { results: await searchYouTube(q) }); }
+    try { return json(res, 200, { results: await searchSoundCloud(q) }); }
     catch (e) { return json(res, 502, { error: 'Search failed — try again' }); }
+  }
+  if (url.pathname.startsWith('/audio/')) {
+    // the site's own player: cached track audio, streamed by this server
+    const key = url.pathname.slice('/audio/'.length);
+    if (!/^[a-z0-9_-]+$/i.test(key)) return json(res, 400, { error: 'bad key' });
+    const file = audioFileFor(key);
+    if (!file) return json(res, 404, { error: 'not cached yet' });
+    return serveAudio(req, res, file);
   }
   // static frontend (local dev only — production frontend lives on GitHub Pages)
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
@@ -118,40 +127,88 @@ const server = http.createServer(async (req, res) => {
 });
 function publicUser(u) { return { name: u.name, role: u.role, avatar: u.avatar }; }
 
-// ---------- song search by words (YouTube results, no API key) ----------
-// Server-side fetch of the public results page + ytInitialData parse.
-// Returns [{ videoId, title, author, duration(seconds) }], cached 5 min.
+// ---------- song search by words (SoundCloud, via the host's yt-dlp) ----------
+// Why SoundCloud: the SITE plays the music itself now (server-side audio,
+// like the Discord bot) instead of embedding YouTube players in each browser.
+// YouTube downloads from this host are bot-walled (the bot hits the same wall
+// and falls back the same way); SoundCloud extraction works. Official
+// major-label uploads are often 0:30 previews there — durations are shown in
+// the results so a full-length upload can be picked instead.
+// Returns [{ trackId, pageUrl, title, author, duration, artwork }], cached 5 min.
+const YTDLP = process.env.PLUG_YTDLP || '/home/nathan/wildcard/.venv/bin/yt-dlp';
+const FFMPEG = process.env.PLUG_FFMPEG || '/home/nathan/wildcard/bin/ffmpeg';
 const searchCache = new Map();
-function durToSec(t) { if (!t) return 240; const p = String(t).split(':').map(Number); return p.reduce((a, n) => a * 60 + (n || 0), 0) || 240; }
-async function searchYouTube(q) {
+function runYtdlp(args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(YTDLP, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    const to = setTimeout(() => { p.kill('SIGKILL'); reject(new Error('yt-dlp timeout')); }, timeoutMs || 30000);
+    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
+    p.on('error', e => { clearTimeout(to); reject(e); });
+    p.on('close', code => { clearTimeout(to); code === 0 ? resolve(out) : reject(new Error('yt-dlp ' + code + ': ' + err.slice(0, 200))); });
+  });
+}
+async function searchSoundCloud(q) {
   const hit = searchCache.get(q.toLowerCase());
   if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.results;
-  const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 9000);
-  const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(q), {
-    signal: ctrl.signal,
-    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' },
-  });
-  clearTimeout(to);
-  const html = await r.text();
-  const m = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
-  if (!m) throw new Error('no ytInitialData');
-  const data = JSON.parse(m[1]);
-  const out = []; const seen = new Set();
-  (function walk(node) {
-    if (!node || typeof node !== 'object' || out.length >= 12) return;
-    if (node.videoRenderer) {
-      const v = node.videoRenderer;
-      const title = v.title && ((v.title.runs || []).map(x => x.text).join('') || v.title.simpleText);
-      if (v.videoId && title && !seen.has(v.videoId)) {
-        seen.add(v.videoId);
-        const author = v.longBylineText && (v.longBylineText.runs || [])[0] && v.longBylineText.runs[0].text;
-        out.push({ videoId: v.videoId, title, author: author || '', duration: durToSec(v.lengthText && v.lengthText.simpleText) });
-      }
-    }
-    for (const k of Object.keys(node)) walk(node[k]);
-  })(data);
-  searchCache.set(q.toLowerCase(), { at: Date.now(), results: out });
-  return out;
+  const out = await runYtdlp(['--no-warnings', '--flat-playlist', '-J', 'scsearch12:' + q], 30000);
+  const data = JSON.parse(out);
+  const results = (data.entries || []).filter(e => e && e.id && e.webpage_url).map(e => ({
+    trackId: String(e.id),
+    pageUrl: e.webpage_url,
+    title: String(e.title || 'Untitled').slice(0, 120),
+    author: String(e.uploader || ''),
+    duration: Math.round(e.duration || 0) || 240,
+    artwork: e.thumbnail || '',
+  }));
+  searchCache.set(q.toLowerCase(), { at: Date.now(), results });
+  return results;
+}
+
+// ---------- server-side audio cache (the site plays it, like the bot) ----------
+const AUDIO_DIR = path.join(DATA_DIR, 'audio');
+fs.mkdirSync(AUDIO_DIR, { recursive: true });
+const audioJobs = new Map(); // cacheKey -> Promise<file>
+function audioFileFor(key) {
+  try { const f = fs.readdirSync(AUDIO_DIR).find(n => n.startsWith(key + '.') && !n.endsWith('.part')); return f ? path.join(AUDIO_DIR, f) : null; } catch { return null; }
+}
+function ensureAudio(song) {
+  const key = 'sc' + song.trackId;
+  const have = audioFileFor(key);
+  if (have) return Promise.resolve(have);
+  if (audioJobs.has(key)) return audioJobs.get(key);
+  const job = (async () => {
+    await runYtdlp(['--no-warnings', '--ffmpeg-location', FFMPEG, '-f', 'bestaudio',
+      '-o', path.join(AUDIO_DIR, key + '.%(ext)s'), song.pageUrl], 60000);
+    const f = audioFileFor(key);
+    if (!f) throw new Error('download produced no file');
+    pruneAudio();
+    return f;
+  })();
+  audioJobs.set(key, job);
+  job.catch(() => {}).finally(() => audioJobs.delete(key));
+  return job;
+}
+function pruneAudio() {
+  try {
+    const files = fs.readdirSync(AUDIO_DIR).map(n => ({ n, t: fs.statSync(path.join(AUDIO_DIR, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const f of files.slice(40)) fs.unlinkSync(path.join(AUDIO_DIR, f.n));
+  } catch {}
+}
+const AUDIO_MIME = { '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.webm': 'audio/webm', '.opus': 'audio/ogg', '.ogg': 'audio/ogg' };
+function serveAudio(req, res, file) {
+  const size = fs.statSync(file).size;
+  const type = AUDIO_MIME[path.extname(file)] || 'application/octet-stream';
+  const range = req.headers.range;
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = m && m[1] ? parseInt(m[1]) : 0;
+    const end = m && m[2] ? Math.min(parseInt(m[2]), size - 1) : size - 1;
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Access-Control-Allow-Origin': '*' });
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' });
+  return fs.createReadStream(file).pipe(res);
 }
 
 // ---------- room state ----------
@@ -180,8 +237,17 @@ function broadcast(obj) { for (const p of room.present.values()) send(p.ws, obj)
 function broadcastState() { broadcast(stateSnapshot()); }
 function sysChat(text) { broadcast({ type: 'chat', user: '*room*', role: 'system', text, ts: Date.now() }); }
 
+let loadSeq = 0; // guards async audio loads against skips/advances
+function startCurrent(song, key) {
+  room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: false };
+  room.history.push({ ...room.current }); if (room.history.length > 50) room.history.shift();
+  sysChat('Now playing: ' + song.title + ' — DJ ' + users[key].name);
+  songTimer = setTimeout(advance, (song.duration + 2) * 1000);
+  broadcastState();
+}
 function advance() {
   clearTimeout(songTimer);
+  const seq = ++loadSeq;
   room.current = null; room.votes = { woot: new Set(), grab: new Set(), meh: new Set() };
   // next DJ = front of the wait list who is present and has a song set
   while (room.waitlist.length) {
@@ -189,11 +255,21 @@ function advance() {
     if (!room.present.has(key)) continue;
     const song = room.nextSong.get(key);
     if (!song) { sysChat(users[key].name + ' had no song set — skipped. Set your next song before your turn!'); continue; }
-    room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now() };
-    room.history.push({ ...room.current }); if (room.history.length > 50) room.history.shift();
-    sysChat('Now playing: ' + song.title + ' — DJ ' + users[key].name);
-    songTimer = setTimeout(advance, (song.duration + 2) * 1000);
-    broadcastState(); return;
+    if (song.source === 'sc') {
+      // site-played track: the clock starts when the audio is actually ready
+      room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: true };
+      broadcastState();
+      ensureAudio(song).then(() => {
+        if (seq !== loadSeq || !room.current || room.current.djKey !== key) return; // skipped meanwhile
+        startCurrent(song, key);
+      }).catch(() => {
+        if (seq !== loadSeq) return;
+        sysChat('Could not load "' + song.title + '" — skipping it. The upload may be preview-only or gone.');
+        advance();
+      });
+      return;
+    }
+    startCurrent(song, key); return; // youtube-embed songs start immediately, as before
   }
   broadcastState();
 }
@@ -220,9 +296,20 @@ wss.on('connection', ws => {
       broadcast({ type: 'chat', user: u.name, role: u.role, avatar: u.avatar, text, ts: Date.now() });
     }
     if (m.type === 'setSong') {
+      if (m.source === 'sc') {
+        const trackId = String(m.trackId || '');
+        const pageUrl = String(m.pageUrl || '');
+        if (!/^\d+$/.test(trackId) || !pageUrl.startsWith('https://soundcloud.com/')) return send(ws, { type: 'error', error: 'That track does not look right' });
+        const song = { source: 'sc', trackId, pageUrl, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 10), 1200), artwork: String(m.artwork || '').slice(0, 300) };
+        room.nextSong.set(me, song);
+        ensureAudio(song).catch(() => {}); // prefetch while they wait — their turn starts instantly
+        send(ws, { type: 'songSet', title: song.title });
+        if (!room.current) advance();
+        return;
+      }
       const vid = String(m.videoId || '');
       if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return send(ws, { type: 'error', error: 'That does not look like a YouTube link' });
-      room.nextSong.set(me, { videoId: vid, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 30), 900) });
+      room.nextSong.set(me, { source: 'yt', videoId: vid, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 30), 900) });
       send(ws, { type: 'songSet', title: room.nextSong.get(me).title });
       if (!room.current) advance(); // room was idle — a queued DJ with a song starts now
     }
