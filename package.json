@@ -1,0 +1,9 @@
+{
+  "name": "plugarkham-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sync backend for the plug.dj remake — separate from the static GitHub Pages frontend. Holds accounts, the DJ wait list, the shared play clock, votes and chat.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}

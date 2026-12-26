@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arkham — plug.dj remake (v0.4 live)</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; }
+  body { background:#000; color:#dfe3ee; font-family:"Helvetica Neue", Arial, sans-serif; overflow:hidden; font-size:13px; }
+  #header { height:46px; background:#1a1a24; border-bottom:1px solid #000; display:flex; align-items:center; padding:0 12px; gap:12px; position:relative; z-index:5; }
+  #header .roominfo { line-height:1.15; }
+  #header .roominfo .rn { color:#fff; font-size:13px; }
+  #header .roominfo .host { color:#7d8296; font-size:10.5px; }
+  #header .star { color:#8b90a5; font-size:15px; }
+  #header .songinfo { position:absolute; left:50%; transform:translateX(-50%); text-align:center; line-height:1.15; max-width:40%; }
+  #header .songinfo .sn { color:#fff; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #header .songinfo .dj { color:#7d8296; font-size:10.5px; }
+  #header .songinfo .dj b { color:#b9bdd0; font-weight:400; }
+  #header .right { margin-left:auto; display:flex; align-items:center; gap:12px; color:#c6c9d8; font-size:12px; }
+  #header .right button { background:#2b2b38; color:#e8eaf2; border:1px solid #3a3a4e; border-radius:4px; padding:5px 10px; cursor:pointer; font-size:12px; }
+  #header .right button:hover { background:#3a3a52; }
+  #main { display:flex; height:calc(100% - 46px - 46px); }
+  #room { flex:1; position:relative; overflow:hidden;
+    background:linear-gradient(#141033 0%, #2a1650 34%, #4b1e56 55%, #6e2358 68%, #3a1c33 69%, #241219 100%); }
+  .star { position:absolute; background:#fff; border-radius:50%; opacity:.85; }
+  #moon { position:absolute; top:56px; right:19%; width:34px; height:34px; border-radius:50%; background:#e8e6da; box-shadow:0 0 22px rgba(255,255,240,.55); }
+  #fan { position:absolute; left:50%; top:118px; transform:translateX(-50%); width:520px; height:260px;
+    border-radius:520px 520px 0 0;
+    background:repeating-conic-gradient(from -90deg at 50% 100%, #ff2e9a 0deg 10deg, #14100f 10deg 20deg, #f2f2f2 20deg 30deg, #14100f 30deg 40deg);
+    -webkit-mask:radial-gradient(circle at 50% 100%, transparent 52px, #000 53px);
+            mask:radial-gradient(circle at 50% 100%, transparent 52px, #000 53px); opacity:.95; }
+  #fanCore { position:absolute; left:50%; top:330px; transform:translateX(-50%); width:96px; height:48px;
+    border-radius:96px 96px 0 0; background:radial-gradient(circle at 50% 100%, #ffd94d 0 18px, #7a4fd0 19px 34px, #ff2e9a 35px); }
+  #screenwrap { position:absolute; left:50%; top:14px; transform:translateX(-50%); width:46%; max-width:520px; z-index:3; }
+  #screen { background:#0a0a18; border:2px solid #7a4fd0; aspect-ratio:16/8.2; position:relative; overflow:hidden; }
+  #screen #player, #screen #player iframe { width:100%; height:100%; }
+  #screen .idle { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#9aa0b5; font-size:13px; text-align:center; padding:10px;
+    background:linear-gradient(160deg,#1d2b4d 0%,#0e1526 45%,#241433 100%); }
+  #screen .prog { position:absolute; top:0; left:0; height:3px; width:0%; background:#e8e8f2; opacity:.9; z-index:2; }
+  #floor { position:absolute; left:50%; bottom:86px; transform:translateX(-50%); width:460px; display:flex; flex-wrap:wrap; justify-content:center; gap:4px 7px; z-index:2; }
+  .fan2 { width:44px; text-align:center; }
+  .fan2 .nm { font-size:8.5px; color:rgba(230,232,245,.0); }
+  .avatar { display:block; margin:0 auto; overflow:visible; }
+  .avatar .whole { animation:bob .48s ease-in-out infinite alternate; transform-box:fill-box; transform-origin:50% 100%; }
+  .avatar .armL { transform-box:fill-box; transform-origin:85% 12%; animation:swingL .48s ease-in-out infinite alternate; }
+  .avatar .armR { transform-box:fill-box; transform-origin:15% 12%; animation:swingR .48s ease-in-out infinite alternate; }
+  .avatar .headG { transform-box:fill-box; transform-origin:50% 85%; animation:tilt .96s ease-in-out infinite alternate; }
+  @keyframes bob { from { transform:translateY(0) rotate(-1.6deg); } to { transform:translateY(-4px) rotate(1.6deg); } }
+  @keyframes swingL { from { transform:rotate(14deg); } to { transform:rotate(-24deg); } }
+  @keyframes swingR { from { transform:rotate(-14deg); } to { transform:rotate(24deg); } }
+  @keyframes tilt { from { transform:rotate(-3.5deg); } to { transform:rotate(3.5deg); } }
+  #decks { position:absolute; left:50%; bottom:52px; transform:translateX(-50%); z-index:3; text-align:center; }
+  #decks .djav { display:flex; justify-content:center; }
+  #decks .table { margin-top:2px; width:120px; height:16px; background:linear-gradient(#3a3f52,#22242f); border-radius:3px; border:1px solid #000; position:relative; }
+  #decks .table:before, #decks .table:after { content:""; position:absolute; top:3px; width:26px; height:10px; border-radius:50%; background:#14151d; border:1px solid #4a4f66; }
+  #decks .table:before { left:10px; } #decks .table:after { right:10px; }
+  .cactus { position:absolute; bottom:38px; line-height:1; z-index:1; }
+  #controls { position:absolute; left:50%; bottom:8px; transform:translateX(-62%); display:flex; gap:26px; align-items:stretch; z-index:4; }
+  #join { display:flex; border:none; cursor:pointer; border-radius:3px; overflow:hidden; padding:0; }
+  #join .ic { background:#39a7e8; color:#fff; padding:9px 11px; font-size:14px; }
+  #join .tx { background:#2b2b38; color:#e8eaf2; padding:9px 16px; font-size:13px; }
+  #votes { display:flex; border-radius:3px; overflow:hidden; }
+  .vbtn { border:none; cursor:pointer; color:#fff; padding:5px 13px 4px; font-size:12px; line-height:1.25; text-align:center; min-width:64px; }
+  .vbtn .c { display:block; font-size:11px; }
+  .vbtn.mine { filter:brightness(1.35); outline:2px solid #fff; outline-offset:-2px; }
+  #woot { background:#8cc63e; } #grab { background:#a24fd6; } #meh { background:#e53947; }
+  #side { width:308px; background:#15151f; border-left:1px solid #000; display:flex; flex-direction:column; z-index:5; }
+  #sidetools { display:flex; gap:12px; padding:8px 12px; color:#8b90a5; font-size:12px; background:#1a1a24; align-items:center; }
+  #pinned { padding:9px 12px; font-size:11.5px; color:#aeb3c8; line-height:1.45; border-bottom:1px solid #262633; }
+  #songset { padding:8px 12px; border-bottom:1px solid #262633; display:flex; gap:6px; }
+  #songset input { flex:1; background:#0e0e16; border:1px solid #2a2a3d; border-radius:4px; color:#fff; padding:7px 8px; font-size:11.5px; outline:none; min-width:0; }
+  #songset button { background:#7a4fd0; color:#fff; border:none; border-radius:4px; padding:7px 10px; cursor:pointer; font-size:11.5px; }
+  #songstat { padding:0 12px 8px; font-size:11px; color:#8f96ac; border-bottom:1px solid #262633; }
+  #chat { flex:1; overflow-y:auto; padding:6px 0; }
+  .msg { display:flex; gap:8px; padding:5px 12px; }
+  .msg .av { width:24px; height:24px; flex:none; margin-top:1px; overflow:hidden; }
+  .msg .tx { line-height:1.3; min-width:0; flex:1; }
+  .msg .un { color:#c9ccdd; font-size:12px; }
+  .msg .hostname { color:#ffb74d; }
+  .msg .ts { color:#62667a; font-size:10.5px; float:right; }
+  .msg .bd { color:#e6e8f0; font-size:12.5px; word-wrap:break-word; }
+  .msg.sys .bd { color:#8f96ac; font-style:italic; }
+  #chatinput { border-top:1px solid #262633; }
+  #chatinput input { width:100%; background:#101018; border:none; color:#fff; padding:12px; font-size:12.5px; outline:none; }
+  #footer { height:46px; background:#1a1a24; border-top:1px solid #000; display:flex; align-items:center; z-index:5; position:relative; }
+  #footer .menu { background:#8a3ffc; color:#fff; height:100%; width:44px; display:flex; align-items:center; justify-content:center; font-size:16px; }
+  #footer .pl { padding:0 12px; font-size:12.5px; color:#e8eaf2; }
+  #footer .pl .chk { color:#8cc63e; margin-right:5px; }
+  #footer .next { color:#9aa0b5; font-size:12px; }
+  #footer .right { margin-left:auto; padding-right:14px; color:#8b90a5; font-size:12px; }
+  /* ===== modals: login / register / customize ===== */
+  .modal { position:fixed; inset:0; background:rgba(4,4,10,.72); display:none; align-items:center; justify-content:center; z-index:50; }
+  .modal.open { display:flex; }
+  .card { background:#171724; border:1px solid #2e2e47; border-radius:8px; padding:22px; width:340px; max-width:92vw; }
+  .card h2 { color:#fff; font-size:17px; margin-bottom:4px; }
+  .card p { color:#9aa0b5; font-size:12px; margin-bottom:14px; }
+  .card label { display:block; color:#c6c9d8; font-size:12px; margin:10px 0 4px; }
+  .card input[type=text], .card input[type=password] { width:100%; background:#0e0e16; border:1px solid #2a2a3d; border-radius:4px; color:#fff; padding:9px; font-size:13px; outline:none; }
+  .card .row { display:flex; gap:8px; margin-top:16px; }
+  .card button { flex:1; border:none; border-radius:5px; padding:10px; cursor:pointer; font-size:13px; background:#2b2b38; color:#e8eaf2; }
+  .card button.primary { background:#ac76ff; color:#fff; font-weight:700; }
+  .card .err { color:#ff8080; font-size:12px; min-height:15px; margin-top:8px; }
+  .swatches { display:flex; gap:6px; flex-wrap:wrap; }
+  .sw { width:24px; height:24px; border-radius:50%; border:2px solid transparent; cursor:pointer; }
+  .sw.sel { border-color:#fff; }
+  .card select { width:100%; background:#0e0e16; color:#fff; border:1px solid #2a2a3d; border-radius:4px; padding:8px; }
+  #preview { display:flex; justify-content:center; padding:8px 0 2px; }
+</style>
+</head>
+<body>
+  <div id="header">
+    <div class="roominfo"><div class="rn">ArkhamNetwork</div><div class="host">hosted by the room Host (separate account)</div></div>
+    <div class="star">☆</div>
+    <div class="songinfo"><div class="sn" id="songtitle">Nothing playing</div><div class="dj" id="songdj">join the wait list and set a song</div></div>
+    <div class="right">
+      <span id="clock">◷ --:--</span><span>👥 <span id="ucount">0</span></span><span>🎧 <span id="wlcount">0</span></span>
+      <button id="customBtn">Customize</button>
+      <button id="authBtn">Log in</button>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="room">
+      <div id="moon"></div>
+      <div id="fan"></div><div id="fanCore"></div>
+      <div id="screenwrap"><div id="screen">
+        <div class="prog" id="prog"></div>
+        <div class="idle" id="idle">The stage is empty.<br>Set your next song in the panel on the right, then join the wait list.</div>
+        <div id="player"></div>
+      </div></div>
+      <div class="cactus" style="left:2%; font-size:110px;">🌵</div>
+      <div class="cactus" style="right:3%; font-size:130px;">🌵</div>
+      <div class="cactus" style="right:17%; font-size:74px;">🌵</div>
+      <div id="floor"></div>
+      <div id="decks"><div class="djav" id="djav"></div><div class="table"></div></div>
+      <div id="controls">
+        <button id="join"><span class="ic">👥</span><span class="tx">Join Wait List</span></button>
+        <div id="votes">
+          <button class="vbtn" id="woot">⬆ Woot!<span class="c" id="wootc">0</span></button>
+          <button class="vbtn" id="grab">★ Grab<span class="c" id="grabc">0</span></button>
+          <button class="vbtn" id="meh">⬇ Meh<span class="c" id="mehc">0</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="side">
+      <div id="sidetools"><span>Arkham room — live build v0.4</span></div>
+      <div id="pinned">Welcome to the ArkhamNetwork room. Set a song, join the wait list, and when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
+      <div id="songset"><input id="songurl" placeholder="Paste a YouTube link for your next song..."><button id="setsong">Set song</button></div>
+      <div id="songstat">No song set yet.</div>
+      <div id="chat"></div>
+      <div id="chatinput"><input id="chatbox" placeholder="Click here to join the conversation"></div>
+    </div>
+  </div>
+
+  <div id="footer">
+    <div class="menu">☰</div>
+    <div class="pl"><span class="chk">✓</span><span id="myname">Guest — log in to DJ</span></div>
+    <div class="next" id="nextup"></div>
+    <div class="right" id="connstat">not connected</div>
+  </div>
+
+  <!-- login / register -->
+  <div class="modal open" id="authModal">
+    <div class="card">
+      <h2>plug♪arkham</h2>
+      <p>Make an account to get in the room — your name and your person are yours, and they follow you every visit.</p>
+      <label>Username</label><input type="text" id="aUser" autocomplete="username">
+      <label>Password</label><input type="password" id="aPass" autocomplete="current-password">
+      <div class="err" id="aErr"></div>
+      <div class="row"><button class="primary" id="loginBtn">Log in</button><button id="regBtn">Create account</button></div>
+    </div>
+  </div>
+
+  <!-- avatar customizer -->
+  <div class="modal" id="custModal">
+    <div class="card">
+      <h2>Your person</h2>
+      <p>This is how everyone in the room sees you — on the floor, at the decks, and in chat.</p>
+      <div id="preview"></div>
+      <label>Skin</label><div class="swatches" id="swSkin"></div>
+      <label>Hair style</label><select id="selHair"><option value="flat">Flat</option><option value="spiky">Spiky</option><option value="long">Long</option><option value="ears">Animal ears</option><option value="hood">Hoodie</option></select>
+      <label>Hair color</label><div class="swatches" id="swHair"></div>
+      <label>Outfit</label><div class="swatches" id="swShirt"></div>
+      <label>Pants</label><div class="swatches" id="swPants"></div>
+      <div class="err" id="cErr"></div>
+      <div class="row"><button class="primary" id="saveCust">Save my person</button><button id="closeCust">Close</button></div>
+    </div>
+  </div>
+
+  <div id="probe" style="position:absolute; left:-9999px; top:-9999px; width:10px; height:10px;"></div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+/* ================= config =================
+   Local dev: the server serves this page itself, so SERVER = '' (same origin).
+   Production: frontend on GitHub Pages, server on the droplet — set SERVER
+   to the server's origin, e.g. 'https://api.yourdomain.com'.            */
+var SERVER = '';
+var WSURL = (SERVER ? SERVER.replace(/^http/, 'ws') : (location.protocol === 'https:' ? 'wss://' + location.host : 'ws://' + location.host));
+
+/* ================= avatar factory (same as v0.3) ================= */
+function makeAvatar(o, size){
+  size = size || 40;
+  var hairTop = '';
+  if(o.hair==='spiky') hairTop = '<path d="M10 13 L13 4 L17 10 L20 3 L24 10 L28 4 L31 13 Q31 6 20 6 Q10 6 10 13 Z" fill="'+o.hairC+'"/>';
+  else if(o.hair==='long') hairTop = '<path d="M9 12 Q9 4 20 4 Q31 4 31 12 L32 30 Q28 31 27 26 L27 14 Q20 9 13 14 L13 26 Q12 31 8 30 Z" fill="'+o.hairC+'"/>';
+  else if(o.hair==='ears') hairTop = '<path d="M11 9 L9 1 L16 5 Z M29 9 L31 1 L24 5 Z" fill="'+o.hairC+'"/><path d="M10 13 Q10 5 20 5 Q30 5 30 13 Q25 9 20 9 Q15 9 10 13 Z" fill="'+o.hairC+'"/>';
+  else if(o.hair==='hood') hairTop = '<path d="M8 14 Q8 3 20 3 Q32 3 32 14 L32 20 Q29 21 28 17 L28 13 Q20 8 12 13 L12 17 Q11 21 8 20 Z" fill="'+o.shirt+'"/>';
+  else hairTop = '<path d="M10 13 Q10 5 20 5 Q30 5 30 13 Q24 8 20 8 Q16 8 10 13 Z" fill="'+o.hairC+'"/>';
+  var delay = (Math.random()*0.5).toFixed(2)+'s';
+  return '<svg class="avatar" width="'+size+'" height="'+Math.round(size*1.28)+'" viewBox="0 0 40 52">'
+    + '<g class="whole" style="animation-delay:'+delay+'">'
+    + '<rect x="14" y="42" width="5" height="8" rx="2" fill="'+o.pants+'"/><rect x="21" y="42" width="5" height="8" rx="2" fill="'+o.pants+'"/>'
+    + '<rect class="armL" x="5" y="27" width="5" height="15" rx="2.5" fill="'+o.shirt+'"/>'
+    + '<rect class="armR" x="30" y="27" width="5" height="15" rx="2.5" fill="'+o.shirt+'"/>'
+    + '<rect x="12" y="25" width="16" height="18" rx="5" fill="'+o.shirt+'"/>'
+    + '<rect x="12" y="38" width="16" height="5" fill="'+o.pants+'" opacity=".55"/>'
+    + '<g class="headG" style="animation-delay:'+delay+'">'
+    + '<circle cx="20" cy="15" r="11" fill="'+o.skin+'"/>' + hairTop
+    + '<circle cx="16" cy="16" r="1.4" fill="#222"/><circle cx="24" cy="16" r="1.4" fill="#222"/>'
+    + '<path d="M17 20.5 Q20 22.5 23 20.5" stroke="#a05a4a" stroke-width="1.2" fill="none" stroke-linecap="round"/>'
+    + '<circle cx="12.5" cy="19" r="1.8" fill="#ff9d9d" opacity=".55"/><circle cx="27.5" cy="19" r="1.8" fill="#ff9d9d" opacity=".55"/>'
+    + '</g></g></svg>';
+}
+
+/* ================= state ================= */
+var token = localStorage.getItem('plugarkham_token') || '';
+var me = null, ws = null, roomState = null, myVote = null;
+var ytPlayer = null, ytReady = false, probePlayer = null, currentVideo = null;
+
+/* ================= auth ================= */
+function api(path, body, auth){
+  var h = { 'Content-Type': 'application/json' };
+  if (auth) h.Authorization = 'Bearer ' + token;
+  return fetch(SERVER + path, { method: 'POST', headers: h, body: JSON.stringify(body || {}) }).then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || 'failed'); return j; }); });
+}
+function onLoggedIn(user, tok){
+  if (tok) { token = tok; localStorage.setItem('plugarkham_token', tok); }
+  me = user;
+  document.getElementById('authModal').classList.remove('open');
+  document.getElementById('myname').textContent = user.name + (user.role === 'host' ? ' (Host)' : '');
+  document.getElementById('authBtn').textContent = 'Log out';
+  connect();
+}
+document.getElementById('loginBtn').onclick = function(){
+  api('/api/login', { username: document.getElementById('aUser').value, password: document.getElementById('aPass').value })
+    .then(function(j){ onLoggedIn(j.user, j.token); })
+    .catch(function(e){ document.getElementById('aErr').textContent = e.message; });
+};
+document.getElementById('regBtn').onclick = function(){
+  api('/api/register', { username: document.getElementById('aUser').value, password: document.getElementById('aPass').value })
+    .then(function(j){ onLoggedIn(j.user, j.token); })
+    .catch(function(e){ document.getElementById('aErr').textContent = e.message; });
+};
+document.getElementById('authBtn').onclick = function(){
+  if (me) { localStorage.removeItem('plugarkham_token'); location.reload(); }
+  else document.getElementById('authModal').classList.add('open');
+};
+if (token) {
+  fetch(SERVER + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
+    .then(function(r){ return r.ok ? r.json() : Promise.reject(); })
+    .then(function(j){ onLoggedIn(j.user); })
+    .catch(function(){ localStorage.removeItem('plugarkham_token'); });
+}
+
+/* ================= customizer ================= */
+var SKINS = ['#ffd9b3','#f2b98a','#c68642','#8d5524','#ffe0d1'];
+var HAIRC = ['#2b2b2b','#5b3a1e','#c98d2d','#d9d9d9','#7a4fd0','#e5537a','#3f7fbf'];
+var SHIRTS = ['#4fc3f7','#81c784','#ffb74d','#e57373','#ba68c8','#ffd54f','#ac76ff','#ff8a65','#4db6ac','#f2f2f2','#37474f','#ad1457'];
+var PANTS = ['#37474f','#5d4037','#263238','#4a148c','#1b3a5c','#3e2723'];
+var draft = null;
+function swatch(el, colors, get, set){
+  var box = document.getElementById(el); box.innerHTML = '';
+  colors.forEach(function(c){ var d = document.createElement('div'); d.className = 'sw' + (get() === c ? ' sel' : '');
+    d.style.background = c; d.onclick = function(){ set(c); buildCust(); }; box.appendChild(d); });
+}
+function buildCust(){
+  document.getElementById('preview').innerHTML = makeAvatar(draft, 74);
+  document.getElementById('selHair').value = draft.hair;
+  swatch('swSkin', SKINS, function(){ return draft.skin; }, function(c){ draft.skin = c; });
+  swatch('swHair', HAIRC, function(){ return draft.hairC; }, function(c){ draft.hairC = c; });
+  swatch('swShirt', SHIRTS, function(){ return draft.shirt; }, function(c){ draft.shirt = c; });
+  swatch('swPants', PANTS, function(){ return draft.pants; }, function(c){ draft.pants = c; });
+}
+document.getElementById('customBtn').onclick = function(){
+  if (!me) { document.getElementById('authModal').classList.add('open'); return; }
+  draft = JSON.parse(JSON.stringify(me.avatar)); buildCust();
+  document.getElementById('custModal').classList.add('open');
+};
+document.getElementById('selHair').onchange = function(){ draft.hair = this.value; buildCust(); };
+document.getElementById('closeCust').onclick = function(){ document.getElementById('custModal').classList.remove('open'); };
+document.getElementById('saveCust').onclick = function(){
+  api('/api/avatar', draft, true).then(function(j){ me = j.user;
+    document.getElementById('custModal').classList.remove('open'); })
+    .catch(function(e){ document.getElementById('cErr').textContent = e.message; });
+};
+
+/* ================= room / websocket ================= */
+function connect(){
+  ws = new WebSocket(WSURL);
+  ws.onopen = function(){ ws.send(JSON.stringify({ type: 'auth', token: token })); };
+  ws.onmessage = function(ev){
+    var m = JSON.parse(ev.data);
+    if (m.type === 'state') renderState(m);
+    else if (m.type === 'chat') addChat(m);
+    else if (m.type === 'songSet') document.getElementById('songstat').textContent = 'Your next song: ' + m.title;
+    else if (m.type === 'error') addChat({ user: '*room*', role: 'system', text: m.error, ts: Date.now() });
+    else if (m.type === 'welcome') document.getElementById('connstat').textContent = 'connected as ' + m.you.name;
+  };
+  ws.onclose = function(){ document.getElementById('connstat').textContent = 'disconnected — refresh to reconnect'; };
+}
+function addChat(m){
+  var chat = document.getElementById('chat');
+  var d = document.createElement('div'); d.className = 'msg' + (m.role === 'system' ? ' sys' : '');
+  var av = m.avatar ? makeAvatar(m.avatar, 22) : '';
+  var t = new Date(m.ts); var ts = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+  d.innerHTML = '<div class="av">' + av + '</div><div class="tx"><span class="un' + (m.role === 'host' ? ' hostname' : '') + '"></span><span class="ts">' + ts + '</span><div class="bd"></div></div>';
+  d.querySelector('.un').textContent = m.user;
+  d.querySelector('.bd').textContent = m.text;
+  chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+}
+var chatbox = document.getElementById('chatbox');
+chatbox.addEventListener('keydown', function(e){
+  if (e.key === 'Enter' && chatbox.value.trim() && ws) { ws.send(JSON.stringify({ type: 'chat', text: chatbox.value })); chatbox.value = ''; }
+});
+
+/* ================= playback sync ================= */
+function onYouTubeIframeAPIReady(){
+  ytPlayer = new YT.Player('player', { playerVars: { controls: 0, disablekb: 1, rel: 0 },
+    events: { onReady: function(){ ytReady = true; if (roomState) renderState(roomState); } } });
+}
+function syncPlayback(cur){
+  if (!ytReady || !ytPlayer || !ytPlayer.loadVideoById) return;
+  if (!cur) { ytPlayer.stopVideo && ytPlayer.stopVideo(); currentVideo = null; document.getElementById('idle').style.display = 'flex'; return; }
+  document.getElementById('idle').style.display = 'none';
+  if (currentVideo !== cur.videoId) { currentVideo = cur.videoId; ytPlayer.loadVideoById({ videoId: cur.videoId, startSeconds: Math.max(0, cur.elapsed || 0) }); }
+  else if (ytPlayer.getCurrentTime) { var drift = (cur.elapsed || 0) - ytPlayer.getCurrentTime(); if (Math.abs(drift) > 4) ytPlayer.seekTo(cur.elapsed, true); }
+}
+
+/* ================= rendering ================= */
+function renderState(s){
+  roomState = s;
+  document.getElementById('ucount').textContent = s.users.length;
+  document.getElementById('wlcount').textContent = s.waitlist.length;
+  document.getElementById('wootc').textContent = s.votes.woot;
+  document.getElementById('grabc').textContent = s.votes.grab;
+  document.getElementById('mehc').textContent = s.votes.meh;
+  // crowd = everyone present except the current DJ
+  var floor = document.getElementById('floor'); floor.innerHTML = '';
+  s.users.forEach(function(u){
+    if (s.current && u.name === s.current.dj) return;
+    var d = document.createElement('div'); d.className = 'fan2'; d.innerHTML = makeAvatar(u.avatar, 40);
+    d.title = u.name; floor.appendChild(d);
+  });
+  var djav = document.getElementById('djav'); djav.innerHTML = '';
+  if (s.current) {
+    var djUser = s.users.filter(function(u){ return u.name === s.current.dj; })[0];
+    if (djUser) djav.innerHTML = makeAvatar(djUser.avatar, 46);
+    document.getElementById('songtitle').textContent = s.current.title;
+    document.getElementById('songdj').innerHTML = 'current dj <b></b>';
+    document.getElementById('songdj').querySelector('b').textContent = s.current.dj;
+    document.getElementById('nextup').textContent = s.waitlist.length ? 'wait list: ' + s.waitlist.join(' → ') : '';
+  } else {
+    document.getElementById('songtitle').textContent = 'Nothing playing';
+    document.getElementById('songdj').textContent = 'join the wait list and set a song';
+  }
+  var joinTx = document.querySelector('#join .tx');
+  if (me && s.waitlist.indexOf(me.name) >= 0) joinTx.textContent = 'Leave Wait List (position ' + (s.waitlist.indexOf(me.name) + 1) + ')';
+  else if (s.current && me && s.current.dj === me.name) joinTx.textContent = 'You are DJing!';
+  else joinTx.textContent = 'Join Wait List';
+  syncPlayback(s.current);
+}
+// countdown + progress ticker
+setInterval(function(){
+  var c = roomState && roomState.current;
+  if (!c) { document.getElementById('clock').textContent = '◷ --:--'; document.getElementById('prog').style.width = '0%'; return; }
+  c.elapsed = (c.elapsed || 0) + 1;
+  var left = Math.max(0, Math.round(c.duration - c.elapsed));
+  var mm = String(Math.floor(left / 60)).padStart(2, '0'), ss = String(left % 60).padStart(2, '0');
+  document.getElementById('clock').textContent = '◷ ' + mm + ':' + ss;
+  document.getElementById('prog').style.width = Math.min(100, (c.elapsed / c.duration) * 100) + '%';
+}, 1000);
+
+/* ================= actions ================= */
+document.getElementById('join').onclick = function(){
+  if (!ws || !me) return;
+  if (roomState && roomState.waitlist.indexOf(me.name) >= 0) ws.send(JSON.stringify({ type: 'leaveQueue' }));
+  else ws.send(JSON.stringify({ type: 'joinQueue' }));
+};
+['woot', 'grab', 'meh'].forEach(function(v){
+  document.getElementById(v).onclick = function(){ if (ws) ws.send(JSON.stringify({ type: 'vote', vote: v })); };
+});
+function parseVideoId(txt){
+  var m = String(txt).match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(txt.trim()) ? txt.trim() : null);
+}
+document.getElementById('setsong').onclick = function(){
+  var vid = parseVideoId(document.getElementById('songurl').value);
+  if (!vid) { document.getElementById('songstat').textContent = 'That link does not parse — paste a full YouTube link.'; return; }
+  document.getElementById('songstat').textContent = 'Reading that video...';
+  // probe the video with a hidden player to learn its real title + duration
+  if (probePlayer && probePlayer.loadVideoById) { probePlayer.loadVideoById(vid); startProbeWait(vid); }
+  else {
+    probePlayer = new YT.Player('probe', { videoId: vid, playerVars: { controls: 0 },
+      events: { onReady: function(e){ e.target.mute(); e.target.playVideo(); startProbeWait(vid); } } });
+  }
+};
+function startProbeWait(vid){
+  var tries = 0;
+  var iv = setInterval(function(){
+    tries++;
+    try {
+      var d = probePlayer.getDuration && probePlayer.getDuration();
+      var data = probePlayer.getVideoData && probePlayer.getVideoData();
+      if (d > 0 && data && data.title) {
+        clearInterval(iv); probePlayer.stopVideo();
+        ws.send(JSON.stringify({ type: 'setSong', videoId: vid, title: data.title, duration: Math.round(d) }));
+      }
+    } catch (e) {}
+    if (tries > 20) { clearInterval(iv); document.getElementById('songstat').textContent = 'Could not read that video (private or blocked?). Try another.'; }
+  }, 400);
+}
+
+/* starfield */
+var room = document.getElementById('room');
+for (var i = 0; i < 70; i++){ var st = document.createElement('div'); st.className = 'star';
+  st.style.left = (Math.random() * 100) + '%'; st.style.top = (Math.random() * 45) + '%';
+  var z = (Math.random() * 2 + 1); st.style.width = z + 'px'; st.style.height = z + 'px'; room.appendChild(st); }
+</script>
+</body>
+</html>
