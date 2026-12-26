@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.6.1 live)</title>
+<title>Arkham — plug.dj remake (v0.7 live)</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
@@ -71,6 +71,23 @@
   #side { width:308px; background:#15151f; border-left:1px solid #000; display:flex; flex-direction:column; z-index:5; }
   #sidetools { display:flex; gap:12px; padding:8px 12px; color:#8b90a5; font-size:12px; background:#1a1a24; align-items:center; }
   #pinned { padding:9px 12px; font-size:11.5px; color:#aeb3c8; line-height:1.45; border-bottom:1px solid #262633; }
+  input { min-width:0; }
+  #side { overflow-x:hidden; }
+  /* panel entry that opens the full-screen song finder */
+  #findrow { padding:10px 12px; border-bottom:1px solid #262633; }
+  #openSearch { width:100%; background:#7a4fd0; color:#fff; border:none; border-radius:6px; padding:11px; font-size:13px; font-weight:700; cursor:pointer; }
+  #nextsong { margin-top:7px; font-size:11px; color:#8f96ac; }
+  /* full-screen takeover views (search, etc.) */
+  #searchOverlay { position:fixed; inset:0; z-index:70; background:#12121e; display:none; flex-direction:column; }
+  #searchOverlay.open { display:flex; }
+  #searchOverlay .so-head { display:flex; align-items:center; justify-content:space-between; padding:14px 14px 10px; }
+  #searchOverlay .so-head .t { font-size:16px; font-weight:800; color:#fff; }
+  #searchOverlay .so-head button { background:#23233a; color:#fff; border:1px solid #3a3a58; border-radius:6px; padding:8px 12px; font-size:12.5px; cursor:pointer; }
+  #searchOverlay #results { flex:1 1 0; min-height:0; max-height:none; border-bottom:none; }
+  #searchOverlay .so-foot { padding:10px 14px; font-size:11px; color:#8f96ac; border-top:1px solid #262633; }
+  /* stage sound pill — browsers demand one tap before sound; video autoplays muted until then */
+  #soundpill { position:absolute; left:50%; transform:translateX(-50%); bottom:118px; z-index:9; background:#ac76ff; color:#fff;
+    font-weight:800; font-size:13px; padding:9px 16px; border-radius:999px; cursor:pointer; display:none; box-shadow:0 4px 18px rgba(0,0,0,.5); }
   #songset { padding:8px 12px; border-bottom:1px solid #262633; display:flex; gap:6px; }
   #songset input { flex:1; background:#0e0e16; border:1px solid #2a2a3d; border-radius:4px; color:#fff; padding:7px 8px; font-size:11.5px; outline:none; min-width:0; }
   #songset button { background:#7a4fd0; color:#fff; border:none; border-radius:4px; padding:7px 10px; cursor:pointer; font-size:11.5px; }
@@ -182,14 +199,13 @@
           <button class="vbtn" id="meh">⬇ Meh<span class="c" id="mehc">0</span></button>
         </div>
       </div>
+      <div id="soundpill">🔊 Tap for sound</div>
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.6.1</span></div>
+      <div id="sidetools"><span>Arkham room — live build v0.7</span></div>
       <div id="pinned">Welcome to the ArkhamNetwork room. Set a song, join the wait list, and when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
-      <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
-      <div id="songstat">No song set yet.</div>
-      <div id="results"></div>
+      <div id="findrow"><button id="openSearch">🎵 Find a song — set your next track</button><div id="nextsong">No song set yet.</div></div>
       <div id="chat"></div>
       <div id="chatinput"><input id="chatbox" placeholder="Click here to join the conversation"></div>
     </div>
@@ -200,6 +216,27 @@
     <div class="pl"><span class="chk">✓</span><span id="myname">Guest — log in to DJ</span></div>
     <div class="next" id="nextup"></div>
     <div class="right" id="connstat">not connected</div>
+  </div>
+
+  <!-- full-screen song finder (takes over the screen, like an app page) -->
+  <div id="searchOverlay">
+    <div class="so-head"><span class="t">🎵 Find a song</span><button id="closeSearch">✕ Close</button></div>
+    <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
+    <div id="songstat">Search for anything — or paste a link — then tap Set on the one you want.</div>
+    <div id="results"></div>
+    <div class="so-foot">Whatever you Set becomes your next song. Join the Wait List in the room and it plays when your turn comes.</div>
+  </div>
+
+  <!-- change password (styled, in-app — no browser prompt) -->
+  <div class="modal" id="passModal">
+    <div class="card">
+      <h2>Change password</h2>
+      <p>For <b id="passWho"></b>. Your other devices will need the new one next time they log in.</p>
+      <label>Current password</label><input type="password" id="pCur" autocomplete="current-password">
+      <label>New password (6+ characters)</label><input type="password" id="pNew" autocomplete="new-password">
+      <div class="err" id="pErr"></div>
+      <div class="row"><button class="primary" id="pSave">Change password</button><button id="pCancel">Cancel</button></div>
+    </div>
   </div>
 
   <!-- login / register -->
@@ -303,11 +340,27 @@ document.getElementById('regBtn').onclick = function(){
 };
 document.getElementById('passBtn').onclick = function(){
   if (!me) { document.getElementById('authModal').classList.add('open'); return; }
-  var cur = prompt('Current password:'); if (cur === null) return;
-  var nxt = prompt('New password (6+ characters):'); if (nxt === null) return;
+  document.getElementById('passWho').textContent = me.name;
+  document.getElementById('pErr').textContent = '';
+  document.getElementById('pCur').value = ''; document.getElementById('pNew').value = '';
+  document.getElementById('passModal').classList.add('open');
+};
+document.getElementById('pCancel').onclick = function(){ document.getElementById('passModal').classList.remove('open'); };
+document.getElementById('pSave').onclick = function(){
+  var cur = document.getElementById('pCur').value, nxt = document.getElementById('pNew').value;
   api('/api/changepassword', { current: cur, next: nxt }, true)
-    .then(function(){ alert('Password changed. Use the new one next time you log in.'); })
-    .catch(function(e){ alert(e.message); });
+    .then(function(){ document.getElementById('passModal').classList.remove('open'); })
+    .catch(function(e){ document.getElementById('pErr').textContent = e.message; });
+};
+/* full-screen song finder */
+document.getElementById('openSearch').onclick = function(){
+  if (!me) { document.getElementById('authModal').classList.add('open'); return; }
+  document.getElementById('searchOverlay').classList.add('open');
+  setTimeout(function(){ document.getElementById('songurl').focus(); }, 60);
+};
+document.getElementById('closeSearch').onclick = function(){
+  if (document.activeElement) document.activeElement.blur();
+  document.getElementById('searchOverlay').classList.remove('open');
 };
 document.getElementById('authBtn').onclick = function(){
   if (me) { localStorage.removeItem('plugarkham_token'); location.reload(); }
@@ -372,7 +425,9 @@ function connect(){
     else if (m.type === 'songSet') {
       var inQ = roomState && me && roomState.waitlist.indexOf(me.name) >= 0;
       var djing = roomState && roomState.current && me && roomState.current.dj === me.name;
-      document.getElementById('songstat').textContent = 'Your next song: ' + m.title + ((inQ || djing) ? '' : ' — now tap Join Wait List to get in line.');
+      var line = 'Your next song: ' + m.title + ((inQ || djing) ? '' : ' — now tap Join Wait List to get in line.');
+      document.getElementById('songstat').textContent = line;
+      document.getElementById('nextsong').textContent = line;
     }
     else if (m.type === 'error') addChat({ user: '*room*', role: 'system', text: m.error, ts: Date.now() });
     else if (m.type === 'welcome') document.getElementById('connstat').textContent = 'connected as ' + m.you.name;
@@ -395,15 +450,40 @@ chatbox.addEventListener('keydown', function(e){
 });
 
 /* ================= playback sync ================= */
+/* Phone browsers refuse autoplay WITH sound until the person taps something.
+   So: videos always start (muted if needed — muted autoplay is allowed), and
+   one tap on the pill turns the sound on for the rest of the visit. */
+var soundOn = false;
+function unlockAudio(){
+  soundOn = true;
+  try { if (ytPlayer && ytPlayer.unMute) { ytPlayer.unMute(); ytPlayer.setVolume(85); if (roomState && roomState.current) ytPlayer.playVideo(); } } catch (e) {}
+  document.getElementById('soundpill').style.display = 'none';
+}
+document.getElementById('soundpill').onclick = unlockAudio;
+function refreshPill(){
+  var pill = document.getElementById('soundpill');
+  if (!roomState || !roomState.current || soundOn) { pill.style.display = 'none'; return; }
+  pill.style.display = 'block';
+}
+setInterval(refreshPill, 1500);
 function onYouTubeIframeAPIReady(){
-  ytPlayer = new YT.Player('player', { playerVars: { controls: 0, disablekb: 1, rel: 0 },
-    events: { onReady: function(){ ytReady = true; if (roomState) renderState(roomState); } } });
+  ytPlayer = new YT.Player('player', { playerVars: { controls: 0, disablekb: 1, rel: 0, autoplay: 1, playsinline: 1 },
+    events: { onReady: function(e){
+      ytReady = true;
+      try { e.target.getIframe().setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture'); } catch (err) {}
+      if (roomState) renderState(roomState);
+    } } });
 }
 function syncPlayback(cur){
   if (!ytReady || !ytPlayer || !ytPlayer.loadVideoById) return;
-  if (!cur) { ytPlayer.stopVideo && ytPlayer.stopVideo(); currentVideo = null; document.getElementById('idle').style.display = 'flex'; return; }
+  if (!cur) { ytPlayer.stopVideo && ytPlayer.stopVideo(); currentVideo = null; document.getElementById('idle').style.display = 'flex'; refreshPill(); return; }
   document.getElementById('idle').style.display = 'none';
-  if (currentVideo !== cur.videoId) { currentVideo = cur.videoId; ytPlayer.loadVideoById({ videoId: cur.videoId, startSeconds: Math.max(0, cur.elapsed || 0) }); }
+  if (currentVideo !== cur.videoId) {
+    currentVideo = cur.videoId;
+    if (!soundOn && ytPlayer.mute) ytPlayer.mute(); /* muted start = autoplay the browser will actually allow */
+    ytPlayer.loadVideoById({ videoId: cur.videoId, startSeconds: Math.max(0, cur.elapsed || 0) });
+    refreshPill();
+  }
   else if (ytPlayer.getCurrentTime) { var drift = (cur.elapsed || 0) - ytPlayer.getCurrentTime(); if (Math.abs(drift) > 4) ytPlayer.seekTo(cur.elapsed, true); }
 }
 
@@ -453,6 +533,7 @@ setInterval(function(){
 
 /* ================= actions ================= */
 document.getElementById('join').onclick = function(){
+  unlockAudio();
   if (!ws || !me) return;
   if (roomState && roomState.waitlist.indexOf(me.name) >= 0) ws.send(JSON.stringify({ type: 'leaveQueue' }));
   else ws.send(JSON.stringify({ type: 'joinQueue' }));
@@ -496,8 +577,10 @@ function doSearch(q){
         d.querySelector('.sub').textContent = (v.author ? v.author + ' · ' : '') + fmtDur(v.duration);
         d.querySelector('button').onclick = function(){
           if (document.activeElement) document.activeElement.blur();
+          unlockAudio();
           ws.send(JSON.stringify({ type: 'setSong', videoId: v.videoId, title: v.title, duration: v.duration }));
           box.innerHTML = '';
+          document.getElementById('searchOverlay').classList.remove('open'); /* picked — back to the room */
         };
         box.appendChild(d);
       });
@@ -515,6 +598,7 @@ function startProbeWait(vid){
       if (d > 0 && data && data.title) {
         clearInterval(iv); probePlayer.stopVideo();
         ws.send(JSON.stringify({ type: 'setSong', videoId: vid, title: data.title, duration: Math.round(d) }));
+        document.getElementById('searchOverlay').classList.remove('open');
       }
     } catch (e) {}
     if (tries > 20) { clearInterval(iv); document.getElementById('songstat').textContent = 'Could not read that video (private or blocked?). Try another.'; }
