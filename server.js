@@ -30,7 +30,10 @@ function loadUsers() {
 }
 function saveUsers() { fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2)); }
 const users = loadUsers();           // username(lower) -> { name, passHash, salt, avatar, role, created }
-const sessions = new Map();          // token -> username(lower)
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const sessions = new Map();          // token -> username(lower) — persisted so logins survive server restarts
+try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8')))) sessions.set(k, v); } catch {}
+function saveSessions() { try { fs.writeFileSync(SESSIONS_FILE, JSON.stringify(Object.fromEntries(sessions))); } catch {} }
 
 // ---------- host account (separate, seeded, never publicly registrable) ----------
 const HOST_USER = (process.env.PLUG_HOST_USER || 'host').toLowerCase();
@@ -48,7 +51,7 @@ if (!users[HOST_USER]) {
 }
 
 // ---------- HTTP: auth API + static frontend (local dev) ----------
-function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); }
+function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' }); res.end(JSON.stringify(obj)); }
 function readBody(req) { return new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } }); }); }
 function authUser(req) {
   const t = (req.headers.authorization || '').replace(/^Bearer /, '');
@@ -58,6 +61,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' }); return res.end(); }
   if (url.pathname === '/api/register' && req.method === 'POST') {
     const { username, password } = await readBody(req);
     const name = String(username || '').trim();
@@ -68,7 +72,7 @@ const server = http.createServer(async (req, res) => {
     if (users[key]) return json(res, 409, { error: 'That username is taken' });
     users[key] = makeUser(name, String(password), 'user');
     saveUsers();
-    const token = crypto.randomBytes(24).toString('hex'); sessions.set(token, key);
+    const token = crypto.randomBytes(24).toString('hex'); sessions.set(token, key); saveSessions();
     return json(res, 200, { token, user: publicUser(users[key]) });
   }
   if (url.pathname === '/api/login' && req.method === 'POST') {
@@ -76,7 +80,7 @@ const server = http.createServer(async (req, res) => {
     const key = String(username || '').trim().toLowerCase();
     const u = users[key];
     if (!u || hashPass(String(password || ''), u.salt) !== u.passHash) return json(res, 401, { error: 'Wrong username or password' });
-    const token = crypto.randomBytes(24).toString('hex'); sessions.set(token, key);
+    const token = crypto.randomBytes(24).toString('hex'); sessions.set(token, key); saveSessions();
     return json(res, 200, { token, user: publicUser(u) });
   }
   if (url.pathname === '/api/avatar' && req.method === 'POST') {
@@ -88,6 +92,21 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { user: publicUser(u) });
   }
   if (url.pathname === '/api/me') { const u = authUser(req); return u ? json(res, 200, { user: publicUser(u) }) : json(res, 401, { error: 'Not logged in' }); }
+  if (url.pathname === '/api/changepassword' && req.method === 'POST') {
+    const u = authUser(req); if (!u) return json(res, 401, { error: 'Not logged in' });
+    const { current, next } = await readBody(req);
+    if (hashPass(String(current || ''), u.salt) !== u.passHash) return json(res, 401, { error: 'Current password is wrong' });
+    if (String(next || '').length < 6) return json(res, 400, { error: 'New password needs at least 6 characters' });
+    u.salt = crypto.randomBytes(16).toString('hex'); u.passHash = hashPass(String(next), u.salt); saveUsers();
+    return json(res, 200, { ok: true });
+  }
+  if (url.pathname === '/api/search') {
+    const u = authUser(req); if (!u) return json(res, 401, { error: 'Not logged in' });
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+    if (!q) return json(res, 400, { error: 'Empty search' });
+    try { return json(res, 200, { results: await searchYouTube(q) }); }
+    catch (e) { return json(res, 502, { error: 'Search failed — try again' }); }
+  }
   // static frontend (local dev only — production frontend lives on GitHub Pages)
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
   const file = path.join(FRONTEND_DIR, p);
@@ -98,6 +117,42 @@ const server = http.createServer(async (req, res) => {
   json(res, 404, { error: 'not found' });
 });
 function publicUser(u) { return { name: u.name, role: u.role, avatar: u.avatar }; }
+
+// ---------- song search by words (YouTube results, no API key) ----------
+// Server-side fetch of the public results page + ytInitialData parse.
+// Returns [{ videoId, title, author, duration(seconds) }], cached 5 min.
+const searchCache = new Map();
+function durToSec(t) { if (!t) return 240; const p = String(t).split(':').map(Number); return p.reduce((a, n) => a * 60 + (n || 0), 0) || 240; }
+async function searchYouTube(q) {
+  const hit = searchCache.get(q.toLowerCase());
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.results;
+  const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 9000);
+  const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(q), {
+    signal: ctrl.signal,
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  clearTimeout(to);
+  const html = await r.text();
+  const m = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
+  if (!m) throw new Error('no ytInitialData');
+  const data = JSON.parse(m[1]);
+  const out = []; const seen = new Set();
+  (function walk(node) {
+    if (!node || typeof node !== 'object' || out.length >= 12) return;
+    if (node.videoRenderer) {
+      const v = node.videoRenderer;
+      const title = v.title && ((v.title.runs || []).map(x => x.text).join('') || v.title.simpleText);
+      if (v.videoId && title && !seen.has(v.videoId)) {
+        seen.add(v.videoId);
+        const author = v.longBylineText && (v.longBylineText.runs || [])[0] && v.longBylineText.runs[0].text;
+        out.push({ videoId: v.videoId, title, author: author || '', duration: durToSec(v.lengthText && v.lengthText.simpleText) });
+      }
+    }
+    for (const k of Object.keys(node)) walk(node[k]);
+  })(data);
+  searchCache.set(q.toLowerCase(), { at: Date.now(), results: out });
+  return out;
+}
 
 // ---------- room state ----------
 const room = {

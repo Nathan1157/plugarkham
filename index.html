@@ -72,6 +72,14 @@
   #songset input { flex:1; background:#0e0e16; border:1px solid #2a2a3d; border-radius:4px; color:#fff; padding:7px 8px; font-size:11.5px; outline:none; min-width:0; }
   #songset button { background:#7a4fd0; color:#fff; border:none; border-radius:4px; padding:7px 10px; cursor:pointer; font-size:11.5px; }
   #songstat { padding:0 12px 8px; font-size:11px; color:#8f96ac; border-bottom:1px solid #262633; }
+  #results { border-bottom:1px solid #262633; max-height:46%; overflow-y:auto; }
+  .res { display:flex; gap:8px; padding:7px 10px; align-items:center; border-top:1px solid #1d1d2a; }
+  .res:first-child { border-top:none; }
+  .res img { width:64px; height:36px; object-fit:cover; border-radius:3px; flex:none; }
+  .res .rt { flex:1; min-width:0; }
+  .res .rt .ttl { color:#eef; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .res .rt .sub { color:#8f96ac; font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .res button { background:#7a4fd0; color:#fff; border:none; border-radius:4px; padding:6px 9px; cursor:pointer; font-size:11px; flex:none; }
   #chat { flex:1; overflow-y:auto; padding:6px 0; }
   .msg { display:flex; gap:8px; padding:5px 12px; }
   .msg .av { width:24px; height:24px; flex:none; margin-top:1px; overflow:hidden; }
@@ -136,6 +144,7 @@
     <div class="right">
       <span id="clock">◷ --:--</span><span>👥 <span id="ucount">0</span></span><span>🎧 <span id="wlcount">0</span></span>
       <button id="customBtn">Customize</button>
+      <button id="passBtn">Password</button>
       <button id="authBtn">Log in</button>
     </div>
   </div>
@@ -167,8 +176,9 @@
     <div id="side">
       <div id="sidetools"><span>Arkham room — live build v0.4</span></div>
       <div id="pinned">Welcome to the ArkhamNetwork room. Set a song, join the wait list, and when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
-      <div id="songset"><input id="songurl" placeholder="Paste a YouTube link for your next song..."><button id="setsong">Set song</button></div>
+      <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
       <div id="songstat">No song set yet.</div>
+      <div id="results"></div>
       <div id="chat"></div>
       <div id="chatinput"><input id="chatbox" placeholder="Click here to join the conversation"></div>
     </div>
@@ -217,7 +227,8 @@
    Local dev: the server serves this page itself, so SERVER = '' (same origin).
    Production: frontend on GitHub Pages, server on the droplet — set SERVER
    to the server's origin, e.g. 'https://api.yourdomain.com'.            */
-var SERVER = '';
+var LIVE_SERVER = 'https://southwest-society-library-involved.trycloudflare.com';
+var SERVER = location.hostname.endsWith('github.io') ? LIVE_SERVER : '';
 var WSURL = (SERVER ? SERVER.replace(/^http/, 'ws') : (location.protocol === 'https:' ? 'wss://' + location.host : 'ws://' + location.host));
 
 /* ================= avatar factory (same as v0.3) ================= */
@@ -254,7 +265,7 @@ var ytPlayer = null, ytReady = false, probePlayer = null, currentVideo = null;
 function api(path, body, auth){
   var h = { 'Content-Type': 'application/json' };
   if (auth) h.Authorization = 'Bearer ' + token;
-  var unreachable = new Error('Can\'t reach the room server. If you\'re on the GitHub Pages link, accounts only work on the live server address — ask Nathan/Jarvis for the live link.');
+  var unreachable = new Error('Can\'t reach the room server — it may be down or restarting. Give it a moment and try again.');
   return fetch(SERVER + path, { method: 'POST', headers: h, body: JSON.stringify(body || {}) })
     .then(function(r){ return r.text().then(function(t){ var j = null; try { j = JSON.parse(t); } catch (e) {}
       if (!j) throw unreachable;
@@ -278,6 +289,14 @@ document.getElementById('regBtn').onclick = function(){
   api('/api/register', { username: document.getElementById('aUser').value, password: document.getElementById('aPass').value })
     .then(function(j){ onLoggedIn(j.user, j.token); })
     .catch(function(e){ document.getElementById('aErr').textContent = e.message; });
+};
+document.getElementById('passBtn').onclick = function(){
+  if (!me) { document.getElementById('authModal').classList.add('open'); return; }
+  var cur = prompt('Current password:'); if (cur === null) return;
+  var nxt = prompt('New password (6+ characters):'); if (nxt === null) return;
+  api('/api/changepassword', { current: cur, next: nxt }, true)
+    .then(function(){ alert('Password changed. Use the new one next time you log in.'); })
+    .catch(function(e){ alert(e.message); });
 };
 document.getElementById('authBtn').onclick = function(){
   if (me) { localStorage.removeItem('plugarkham_token'); location.reload(); }
@@ -422,8 +441,9 @@ function parseVideoId(txt){
   return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(txt.trim()) ? txt.trim() : null);
 }
 document.getElementById('setsong').onclick = function(){
-  var vid = parseVideoId(document.getElementById('songurl').value);
-  if (!vid) { document.getElementById('songstat').textContent = 'That link does not parse — paste a full YouTube link.'; return; }
+  var q = document.getElementById('songurl').value.trim();
+  var vid = parseVideoId(q);
+  if (!vid) { doSearch(q); return; }
   document.getElementById('songstat').textContent = 'Reading that video...';
   // probe the video with a hidden player to learn its real title + duration
   if (probePlayer && probePlayer.loadVideoById) { probePlayer.loadVideoById(vid); startProbeWait(vid); }
@@ -432,6 +452,33 @@ document.getElementById('setsong').onclick = function(){
       events: { onReady: function(e){ e.target.mute(); e.target.playVideo(); startProbeWait(vid); } } });
   }
 };
+/* search by words — server does the YouTube lookup, results get one-tap Set */
+function fmtDur(s){ var m = Math.floor(s / 60), ss = String(s % 60).padStart(2, '0'); return m + ':' + ss; }
+function doSearch(q){
+  var stat = document.getElementById('songstat'), box = document.getElementById('results');
+  if (!q) { stat.textContent = 'Type a song name or artist first.'; return; }
+  if (!token) { stat.textContent = 'Log in first, then search.'; return; }
+  stat.textContent = 'Searching for "' + q + '"...'; box.innerHTML = '';
+  fetch(SERVER + '/api/search?q=' + encodeURIComponent(q), { headers: { Authorization: 'Bearer ' + token } })
+    .then(function(r){ return r.json().then(function(j){ if (!r.ok) throw new Error(j.error || 'Search failed'); return j; }); })
+    .then(function(j){
+      if (!j.results.length) { stat.textContent = 'No results for "' + q + '" — try different words.'; return; }
+      stat.textContent = j.results.length + ' results — tap Set on the one you want:';
+      j.results.forEach(function(v){
+        var d = document.createElement('div'); d.className = 'res';
+        d.innerHTML = '<img src="https://i.ytimg.com/vi/' + v.videoId + '/hqdefault.jpg"><div class="rt"><div class="ttl"></div><div class="sub"></div></div><button>Set</button>';
+        d.querySelector('.ttl').textContent = v.title;
+        d.querySelector('.sub').textContent = (v.author ? v.author + ' · ' : '') + fmtDur(v.duration);
+        d.querySelector('button').onclick = function(){
+          ws.send(JSON.stringify({ type: 'setSong', videoId: v.videoId, title: v.title, duration: v.duration }));
+          box.innerHTML = '';
+        };
+        box.appendChild(d);
+      });
+    })
+    .catch(function(e){ stat.textContent = e.message === 'Failed to fetch' ? 'Search could not reach the room server.' : e.message; });
+}
+document.getElementById('songurl').addEventListener('keydown', function(e){ if (e.key === 'Enter') document.getElementById('setsong').click(); });
 function startProbeWait(vid){
   var tries = 0;
   var iv = setInterval(function(){
