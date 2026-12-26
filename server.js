@@ -156,7 +156,7 @@ async function searchSoundCloud(q) {
   if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.results;
   const out = await runYtdlp(['--no-warnings', '--flat-playlist', '-J', 'scsearch12:' + q], 30000);
   const data = JSON.parse(out);
-  const results = (data.entries || []).filter(e => e && e.id && e.webpage_url).map(e => ({
+  let results = (data.entries || []).filter(e => e && e.id && e.webpage_url).map(e => ({
     source: 'sc',
     trackId: String(e.id),
     pageUrl: e.webpage_url,
@@ -165,6 +165,23 @@ async function searchSoundCloud(q) {
     duration: Math.round(e.duration || 0) || 240,
     artwork: e.thumbnail || '',
   }));
+  /* SoundCloud search is full of variants wearing the right title — re-rank so
+     the plain, exact song floats up and remix/cover/slowed uploads sink,
+     unless the search itself asked for that variant. */
+  const VARIANT = ['remix', 'cover', 'slowed', 'reverb', 'nightcore', 'sped up', 'sped', 'karaoke', 'mashup', 'bootleg', 'tribute', 'parody', 'live at', 'live from', 'instrumental', 'type beat', 'full album', 'playlist'];
+  const ql = q.toLowerCase();
+  const qtoks = ql.split(/[^a-z0-9]+/).filter(t => t.length > 1);
+  const score = r => {
+    const t = r.title.toLowerCase(), a = (r.author || '').toLowerCase();
+    let s = 0;
+    for (const tok of qtoks) { if (t.includes(tok)) s += 2; if (a.includes(tok)) s += 1; }
+    for (const v of VARIANT) if (t.includes(v) && !ql.includes(v)) s -= 4;
+    if (/\bmix\b/.test(t) && !ql.includes('mix')) s -= 4;        // DJ mixes wearing a song's name
+    if (/\bedit\b/.test(t) && !ql.includes('edit')) s -= 2;      // fan edits; radio edits only mildly sunk
+    if (r.duration > 540 && !/mix|album|playlist|set/.test(ql)) s -= 3; // compilations, not the song
+    return s;
+  };
+  results = results.map((r, i) => ({ r, i, s: score(r) })).sort((x, y) => y.s - x.s || x.i - y.i).map(x => x.r);
   searchCache.set(ck, { at: Date.now(), results });
   return results;
 }
@@ -213,8 +230,41 @@ const audioJobs = new Map(); // cacheKey -> Promise<file>
 function audioFileFor(key) {
   try { const f = fs.readdirSync(AUDIO_DIR).find(n => n.startsWith(key + '.') && !n.endsWith('.part')); return f ? path.join(AUDIO_DIR, f) : null; } catch { return null; }
 }
+/* The search listing's title is whatever the uploader typed — the file that
+   actually downloads can be a different cut wearing that title. Resolve the
+   track's REAL metadata from the track itself and let it override the
+   listing everywhere the song is shown or queued. */
+const resolvedMeta = new Map(); // audioKey -> { title, uploader, duration }
+const metaJobs = new Map();
+function fetchMeta(song) {
+  const key = 'sc' + song.trackId;
+  if (resolvedMeta.has(key)) return Promise.resolve(resolvedMeta.get(key));
+  if (metaJobs.has(key)) return metaJobs.get(key);
+  const job = (async () => {
+    const out = await runYtdlp(['--no-warnings', '-J', song.pageUrl], 30000);
+    const info = JSON.parse(out);
+    const meta = {
+      title: String(info.title || '').slice(0, 120),
+      uploader: String(info.uploader || ''),
+      duration: Math.round(info.duration || 0),
+    };
+    if (!meta.title) return null;
+    resolvedMeta.set(key, meta);
+    // if this track is queued as someone's next song, correct its name now —
+    // before it plays, not after
+    for (const [userKey, s] of room.nextSong) {
+      if (s.source === 'sc' && s.trackId === song.trackId) { s.title = meta.title; if (meta.uploader) s.uploader = meta.uploader; if (meta.duration >= 10) s.duration = meta.duration; }
+    }
+    if (room.current && room.current.source === 'sc' && room.current.trackId === song.trackId) { room.current.title = meta.title; broadcastState(); }
+    return meta;
+  })();
+  metaJobs.set(key, job);
+  job.catch(() => null).finally(() => metaJobs.delete(key));
+  return job;
+}
 function ensureAudio(song) {
   const key = 'sc' + song.trackId;
+  fetchMeta(song).catch(() => {});
   const have = audioFileFor(key);
   if (have) return Promise.resolve(have);
   if (audioJobs.has(key)) return audioJobs.get(key);
@@ -284,6 +334,10 @@ function autoQueue(key) {
 }
 let loadSeq = 0; // guards async audio loads against skips/advances
 function startCurrent(song, key) {
+  if (song.source === 'sc') { // last word on what's actually playing: the file's own metadata
+    const meta = resolvedMeta.get('sc' + song.trackId);
+    if (meta) { song.title = meta.title; if (meta.uploader) song.uploader = meta.uploader; if (meta.duration >= 10) song.duration = meta.duration; }
+  }
   room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: false };
   room.history.push({ ...room.current }); if (room.history.length > 50) room.history.shift();
   sysChat('Now playing: ' + song.title + ' — DJ ' + users[key].name);
@@ -346,6 +400,7 @@ wss.on('connection', ws => {
         const pageUrl = String(m.pageUrl || '');
         if (!/^\d+$/.test(trackId) || !pageUrl.startsWith('https://soundcloud.com/')) return send(ws, { type: 'error', error: 'That track does not look right' });
         const song = { source: 'sc', trackId, pageUrl, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 10), 1200), artwork: String(m.artwork || '').slice(0, 300) };
+        console.log('setSong', users[me].name, 'sc', song.trackId, JSON.stringify(song.title));
         room.nextSong.set(me, song);
         ensureAudio(song).catch(() => {}); // prefetch while they wait — their turn starts instantly
         autoQueue(me);
@@ -355,6 +410,7 @@ wss.on('connection', ws => {
       }
       const vid = String(m.videoId || '');
       if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return send(ws, { type: 'error', error: 'That does not look like a YouTube link' });
+      console.log('setSong', users[me].name, 'yt', vid, JSON.stringify(String(m.title || '')));
       room.nextSong.set(me, { source: 'yt', videoId: vid, title: String(m.title || 'Untitled').slice(0, 120), duration: Math.min(Math.max(+m.duration || 240, 30), 900) });
       autoQueue(me);
       send(ws, { type: 'songSet', title: room.nextSong.get(me).title });
