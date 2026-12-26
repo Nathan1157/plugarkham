@@ -106,6 +106,26 @@
   .sw.sel { border-color:#fff; }
   .card select { width:100%; background:#0e0e16; color:#fff; border:1px solid #2a2a3d; border-radius:4px; padding:8px; }
   #preview { display:flex; justify-content:center; padding:8px 0 2px; }
+  /* ===== phones / narrow screens: stack the room over the chat ===== */
+  @media (max-width: 860px) {
+    #main { flex-direction:column; }
+    #room { flex:none; height:54%; }
+    #side { width:100%; flex:1; border-left:none; border-top:1px solid #000; }
+    #header { gap:7px; padding:0 8px; }
+    #header .roominfo .host { display:none; }
+    #header .songinfo { position:static; transform:none; flex:1; min-width:0; }
+    #header .right { gap:7px; }
+    #header .right button { padding:5px 7px; font-size:11px; }
+    #screenwrap { width:82%; }
+    #fan { width:135%; top:96px; }
+    #floor { width:94%; bottom:78px; }
+    #decks { bottom:46px; }
+    #controls { transform:translateX(-50%); gap:10px; bottom:6px; }
+    .vbtn { min-width:52px; padding:5px 8px 4px; }
+    #join .tx { padding:9px 10px; font-size:12px; }
+    .cactus { display:none; }
+    #moon { right:6%; }
+  }
 </style>
 </head>
 <body>
@@ -234,7 +254,12 @@ var ytPlayer = null, ytReady = false, probePlayer = null, currentVideo = null;
 function api(path, body, auth){
   var h = { 'Content-Type': 'application/json' };
   if (auth) h.Authorization = 'Bearer ' + token;
-  return fetch(SERVER + path, { method: 'POST', headers: h, body: JSON.stringify(body || {}) }).then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || 'failed'); return j; }); });
+  var unreachable = new Error('Can\'t reach the room server. If you\'re on the GitHub Pages link, accounts only work on the live server address — ask Nathan/Jarvis for the live link.');
+  return fetch(SERVER + path, { method: 'POST', headers: h, body: JSON.stringify(body || {}) })
+    .then(function(r){ return r.text().then(function(t){ var j = null; try { j = JSON.parse(t); } catch (e) {}
+      if (!j) throw unreachable;
+      if (!r.ok) throw new Error(j.error || 'failed');
+      return j; }); }, function(){ throw unreachable; });
 }
 function onLoggedIn(user, tok){
   if (tok) { token = tok; localStorage.setItem('plugarkham_token', tok); }
