@@ -108,7 +108,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const results = url.searchParams.get('src') === 'yt' ? await searchYouTube(q) : await searchSoundCloud(q);
       return json(res, 200, { results });
-    } catch (e) { return json(res, 502, { error: 'Search failed — try again' }); }
+    } catch (e) { return json(res, 502, { error: 'Search failed. Try again' }); }
   }
   if (url.pathname.startsWith('/audio/')) {
     // the site's own player: cached track audio, streamed by this server
@@ -411,7 +411,7 @@ function startCurrent(song, key) {
   }
   room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: false };
   room.history.push({ ...room.current }); if (room.history.length > 50) room.history.shift();
-  sysChat('Now playing: ' + song.title + ' — DJ ' + users[key].name);
+  sysChat('Now playing: ' + song.title + ', DJ ' + users[key].name);
   songTimer = setTimeout(advance, (song.duration + 2) * 1000);
   broadcastState();
 }
@@ -424,7 +424,7 @@ function advance() {
     const key = room.waitlist.shift();
     if (!room.present.has(key)) continue;
     const song = room.nextSong.get(key);
-    if (!song) { sysChat(users[key].name + ' had no song set — skipped. Set your next song before your turn!'); continue; }
+    if (!song) { sysChat(users[key].name + ' had no song set, so they were skipped. Set your next song before your turn!'); continue; }
     if (song.source === 'sc') {
       // site-played track: the clock starts when the audio is actually ready
       room.current = { dj: users[key].name, djKey: key, ...song, startedAt: Date.now(), loading: true };
@@ -434,7 +434,7 @@ function advance() {
         startCurrent(song, key);
       }).catch(() => {
         if (seq !== loadSeq) return;
-        sysChat('Could not load "' + song.title + '" — skipping it. The upload may be preview-only or gone.');
+        sysChat('Could not load "' + song.title + '". Skipping it. The upload may be preview-only or gone.');
         advance();
       });
       return;
@@ -449,7 +449,7 @@ function advance() {
         startCurrent(song, key);
       }).catch(() => {
         if (seq !== loadSeq) return;
-        sysChat('Could not load the synced audio for "' + song.title + '" — skipping it.');
+        sysChat('Could not load the synced audio for "' + song.title + '". Skipping it.');
         advance();
       });
       return;
@@ -476,7 +476,7 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m.type === 'auth') {
-      const key = sessions.get(m.token); if (!key) return send(ws, { type: 'error', error: 'Bad session — log in again' });
+      const key = sessions.get(m.token); if (!key) return send(ws, { type: 'error', error: 'Bad session. log in again' });
       me = key;
       if (room.present.has(me)) room.present.get(me).ws.close();
       room.present.set(me, { user: users[me], ws });
@@ -521,7 +521,7 @@ wss.on('connection', ws => {
       room.votes[m.vote].has(me) ? room.votes[m.vote].delete(me) : room.votes[m.vote].add(me);
       broadcastState();
       // plug rule: enough mehs skip the song
-      if (room.votes.meh.size >= Math.max(3, Math.ceil(room.present.size / 2))) { sysChat('Too many mehs — song skipped.'); advance(); }
+      if (room.votes.meh.size >= Math.max(3, Math.ceil(room.present.size / 2))) { sysChat('Too many mehs. song skipped.'); advance(); }
     }
     if (m.type === 'skip' && (u.role === 'host' || (room.current && room.current.djKey === me))) { sysChat('Song skipped.'); advance(); }
   });

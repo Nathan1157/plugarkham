@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Arkham — plug.dj remake (v0.14 live)</title>
+<title>Arkham: plug.dj remake</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { height:100%; }
@@ -178,7 +178,8 @@
     #header .songinfo .sn { flex:1; }
     #header .right { gap:6px; }
     #header .right button { padding:5px 7px; font-size:11px; }
-    #fan { height:150px; bottom:-24px; }
+    #fan { height:150px; bottom:-24px; width:min(520px, 88cqw); }
+    #screen .idle { font-size:11px; padding:6px; }
     #fanCore { display:none; }
     #floor { max-height:50px; }
     #header .right button { padding:4px 6px; font-size:11px; }
@@ -194,7 +195,7 @@
     #join .tx { padding:9px 10px; font-size:12px; white-space:nowrap; }
     .cactus { display:none; }
     #header .right > span:nth-child(2), #header .right > span:nth-child(3) { display:none; }
-    @media (max-height: 680px) { #floor { display:none; } #decks { transform:scale(.85); } }
+    @media (max-height: 560px) { #floor { display:none; } #decks { transform:scale(.85); } }
     @media (max-height: 700px) { #room { height:54%; } #chat { min-height:90px; } }
     #moon { right:6%; top:30px; }
   }
@@ -220,10 +221,10 @@
       <div id="fan"></div><div id="fanCore"></div>
       <div id="screenwrap"><div id="screen">
         <div class="prog" id="prog"></div>
-        <div class="idle" id="idle">The stage is empty.<br>Find a song in the panel on the right — setting it puts you in line.</div>
+        <div class="idle" id="idle">The stage is empty.<br>Set a song below to get on the decks.</div>
         <img id="artwork" alt="" style="display:none; position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#0a0a18;">
         <div id="artFallback"></div>
-        <div id="playOverlay"><div class="po-big">▶ TAP TO PLAY</div><div class="po-sub">YouTube makes phones tap once — the 🎧 site player doesn't</div></div>
+        <div id="playOverlay"><div class="po-big">▶ TAP TO PLAY</div><div class="po-sub">YouTube makes phones tap once. The site player doesn't.</div></div>
         <div id="player"></div>
         <audio id="stageAudio" preload="auto"></audio>
       </div></div>
@@ -248,9 +249,9 @@
     </div>
 
     <div id="side">
-      <div id="sidetools"><span>Arkham room — live build v0.15.4</span></div>
-      <div id="pinned">Welcome to the ArkhamNetwork room. Set a song and you're in line automatically — when your turn comes you're on the decks. Enough Mehs skip a song — the Host can skip anytime.</div>
-      <div id="findrow"><button id="openSearch">🎵 Find a song — set your next track</button><div id="nextsong">No song set yet.</div></div>
+      <div id="sidetools"><span>Arkham room · live build v0.15.5</span></div>
+      <div id="pinned">Welcome to the ArkhamNetwork room. Set a song and you're in line automatically. When your turn comes you're on the decks. Enough Mehs skip a song. The Host can skip anytime.</div>
+      <div id="findrow"><button id="openSearch">🎵 Find a song: set your next track</button><div id="nextsong">No song set yet.</div></div>
       <div id="chat"></div>
       <div id="chatinput"><input id="chatbox" placeholder="Click here to join the conversation"></div>
     </div>
@@ -258,7 +259,7 @@
 
   <div id="footer">
     <div class="menu">☰</div>
-    <div class="pl"><span class="chk">✓</span><span id="myname">Guest — log in to DJ</span></div>
+    <div class="pl"><span class="chk">✓</span><span id="myname">Guest, log in to DJ</span></div>
     <div class="next" id="nextup"></div>
     <div class="right" id="connstat">not connected</div>
   </div>
@@ -267,13 +268,13 @@
   <div id="searchOverlay">
     <div class="so-head"><span class="t">🎵 Find a song</span><button id="closeSearch">✕ Close</button></div>
     <div id="srcrow" style="display:none">
-      <button id="srcYt" class="srcbtn">🎬 YouTube — video + synced sound</button>
-      <button id="srcSc" class="srcbtn">🎧 Site player — plays by itself</button>
+      <button id="srcYt" class="srcbtn">🎬 YouTube: video + synced sound</button>
+      <button id="srcSc" class="srcbtn">🎧 Site player: plays by itself</button>
     </div>
-    <div id="songset"><input id="songurl" placeholder="Search by song name / artist — or paste a YouTube link"><button id="setsong">Search</button></div>
-    <div id="songstat">Search for anything — or paste a link — then tap Set on the one you want.</div>
+    <div id="songset"><input id="songurl" placeholder="Search by song name or artist, or paste a YouTube link"><button id="setsong">Search</button></div>
+    <div id="songstat">Search for anything, or paste a link, then tap Set on the one you want.</div>
     <div id="results"></div>
-    <div class="so-foot">Search finds the real YouTube versions. When you Set one, the site grabs that video's own audio on the server and plays it through the site player — it starts on its own, and the whole room hears one clock. The video rides on stage muted, following the same position (tap the stage if the picture sits paused). Whatever you Set becomes your next song AND puts you in the wait list — it plays when your turn comes.</div>
+    <div class="so-foot">Search finds the real YouTube versions. When you Set one, the site grabs that video's own audio on the server and plays it through the site player. It starts on its own, and the whole room hears one clock. The video rides on stage muted, following the same position (tap the stage if the picture sits paused). Whatever you Set becomes your next song AND puts you in the wait list. It plays when your turn comes.</div>
   </div>
 
   <!-- change password (styled, in-app — no browser prompt) -->
@@ -292,7 +293,7 @@
   <div class="modal open" id="authModal">
     <div class="card">
       <h2>plug♪arkham</h2>
-      <p>Make an account to get in the room — your name and your person are yours, and they follow you every visit.</p>
+      <p>Make an account to get in the room. Your name and your person are yours, and they follow you every visit.</p>
       <label>Username</label><input type="text" id="aUser" autocomplete="username">
       <label>Password</label><input type="password" id="aPass" autocomplete="current-password">
       <div class="err" id="aErr"></div>
@@ -304,7 +305,7 @@
   <div class="modal" id="custModal">
     <div class="card">
       <h2>Your person</h2>
-      <p>This is how everyone in the room sees you — on the floor, at the decks, and in chat.</p>
+      <p>This is how everyone in the room sees you: on the floor, at the decks, and in chat.</p>
       <div id="preview"></div>
       <label>Skin</label><div class="swatches" id="swSkin"></div>
       <label>Hair style</label><select id="selHair"><option value="flat">Flat</option><option value="spiky">Spiky</option><option value="long">Long</option><option value="ears">Animal ears</option><option value="hood">Hoodie</option></select>
@@ -362,7 +363,7 @@ var ytPlayer = null, ytReady = false, probePlayer = null, currentVideo = null;
 function api(path, body, auth){
   var h = { 'Content-Type': 'application/json' };
   if (auth) h.Authorization = 'Bearer ' + token;
-  var unreachable = new Error('Can\'t reach the room server — it may be down or restarting. Give it a moment and try again.');
+  var unreachable = new Error('Can\'t reach the room server. It may be down or restarting. Give it a moment and try again.');
   return fetch(SERVER + path, { method: 'POST', headers: h, body: JSON.stringify(body || {}) })
     .then(function(r){ return r.text().then(function(t){ var j = null; try { j = JSON.parse(t); } catch (e) {}
       if (!j) throw unreachable;
@@ -474,7 +475,7 @@ function connect(){
     else if (m.type === 'songSet') {
       var inQ = roomState && me && roomState.waitlist.indexOf(me.name) >= 0;
       var djing = roomState && roomState.current && me && roomState.current.dj === me.name;
-      var line = 'Your next song: ' + m.title + ((inQ || djing) ? '' : ' — you are in the wait list, it plays on your turn.');
+      var line = 'Your next song: ' + m.title + ((inQ || djing) ? '' : '. You are in the wait list, it plays on your turn.');
       document.getElementById('songstat').textContent = line;
       document.getElementById('nextsong').textContent = line;
     }
@@ -482,7 +483,7 @@ function connect(){
     else if (m.type === 'welcome') document.getElementById('connstat').textContent = 'connected as ' + m.you.name;
   };
   ws.onclose = function(){
-    document.getElementById('connstat').textContent = 'disconnected — reconnecting…';
+    document.getElementById('connstat').textContent = 'disconnected, reconnecting…';
     scheduleReconnect();
   };
 }
@@ -607,11 +608,11 @@ function updatePlayOverlay(){
       var st = -2; try { st = ytPlayer.getPlayerState(); } catch (e) {}
       show = !(st === 1 || st === 3);
     } else show = true;
-    if (show) { big.textContent = '▶ TAP TO PLAY'; sub.textContent = "YouTube makes phones tap once — the site player doesn't"; }
+    if (show) { big.textContent = '▶ TAP TO PLAY'; sub.textContent = "YouTube makes phones tap once. The site player doesn't"; }
   } else if (showRejoin && c) {
     show = true;
     big.textContent = '▶ TAP TO REJOIN';
-    sub.textContent = 'the song kept playing — tap to jump in live';
+    sub.textContent = 'the song kept playing. Tap to jump in live';
   }
   ov.style.display = show ? 'flex' : 'none';
 }
@@ -646,7 +647,7 @@ function syncPlayback(cur){
     if (ytReady && ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
     try { stageAudio.pause(); stageAudio.removeAttribute('src'); stageAudio.dataset.key = ''; stageAudio.load(); } catch (e) {}
     currentVideo = null; art.style.display = 'none'; document.getElementById('artFallback').style.display = 'none';
-    idle.innerHTML = 'The stage is empty.<br>Find a song in the panel on the right — setting it puts you in line.';
+    idle.innerHTML = 'The stage is empty.<br>Set a song below to get on the decks.';
     idle.style.display = 'flex'; refreshPill(); return;
   }
   if (cur.loading) { /* server is fetching the track — stage shows a loading card */
@@ -812,7 +813,7 @@ function doSearch(q){
     .then(function(r){ return r.json().then(function(j){ if (!r.ok) throw new Error(j.error || 'Search failed'); return j; }); })
     .then(function(j){
       if (seq !== searchSeq) return;
-      if (!j.results.length) { stat.textContent = 'No results for "' + q + '" — try different words.'; return; }
+      if (!j.results.length) { stat.textContent = 'No results for "' + q + '". Try different words.'; return; }
       stat.textContent = j.results.length + ' results — tap Set on the one you want:';
       j.results.forEach(function(v){
         var d = document.createElement('div'); d.className = 'res';
